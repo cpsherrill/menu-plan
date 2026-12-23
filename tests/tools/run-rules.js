@@ -19,7 +19,7 @@ if (!hasJava()) {
     console.log('Rules tests skipped: the Firestore emulator needs Java and none was found. CI runs them.');
     process.exit(0);
   }
-  console.error('Rules tests need Java 21 or newer for the Firestore emulator, and none was found. Install a JDK, or let CI run them.');
+  console.error('Rules tests need Java 25 or newer for the Firestore emulator, and none was found. Install a JDK, or let CI run them.');
   process.exit(1);
 }
 
