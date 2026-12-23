@@ -225,7 +225,7 @@ export function search(recipes, query) {
 export function highlight(text, query) {
   const q = tokens(query);
   return String(text ?? '')
-    .split(/([\p{L}\p{N}'\u2019]+)/u)
+    .split(/([\p{L}\p{M}\p{N}'\u2019]+)/u)
     .map((part, i) => {
       if (i % 2 === 0 || !q.length) return escapeHtml(part);
       const toks = tokens(part);

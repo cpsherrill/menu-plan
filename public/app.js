@@ -472,6 +472,7 @@ function onAuth(state) {
     route = parseRoute();
     currentHash = location.hash;
     resetMenuUi();
+    ui.formReady = false; /* a form drawn before signing out is gone: draw it again once the recipes arrive */
     renderRoute();
     if (was !== 'loading') app.focus({ preventScroll: true });
     else if (route.view === 'find' && route.mode === 'home' && finePointer() && $('#q')) $('#q').focus({ preventScroll: true });

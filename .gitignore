@@ -13,3 +13,11 @@
 .firebase/
 public/firebase-config.js
 firebase-debug.log
+
+# Test tooling
+node_modules/
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+*-debug.log

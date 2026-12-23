@@ -1,5 +1,7 @@
 # Menu Plan
 
+[![Tests](https://github.com/cpsherrill/menu-plan/actions/workflows/test.yml/badge.svg)](https://github.com/cpsherrill/menu-plan/actions/workflows/test.yml)
+
 A calm, private recipe collection and weekly meal planner for one household. Search comes first: your own recipes, by name or by ingredient, with no ads, no stories, and no recommendations.
 
 It is a static web app (hand-written HTML, CSS, and JavaScript, no build step) on Firebase: Hosting serves it, Firestore stores it, and Google sign-in guards it.
@@ -48,6 +50,41 @@ Then open http://localhost:8000/?demo. Demo mode runs on sample data in memory a
 | `public/store.js` | Data layer: Firebase store and in-memory demo store |
 | `public/demo-data.js` | Sample data for demo mode |
 | `firestore.rules`, `firebase.json` | Security rules and hosting config |
+| `tests/`, `playwright.config.js`, `package.json` | The test suite and its tooling. Nothing here is deployed |
+
+## Tests
+
+The app has no dependencies. The tests do, so install them first:
+
+```sh
+npm install
+npm test
+```
+
+`npm test` runs the checks, the unit tests and the browser tests, and the rules tests when Java is installed. Each layer also runs on its own:
+
+| Command | What it covers |
+|---|---|
+| `npm run check` | Every script in `public/` parses, and the repository boundary holds: no API keys, no real Firebase hosts, no email addresses outside `example.com`, no deployment config. |
+| `npm run test:unit` | Search and ranking, highlighting (including that its output is safe HTML), the week and date helpers across time zones and clock changes, and the demo store. Runs on Node's built-in test runner. |
+| `npm run test:rules` | `firestore.rules` against the Firestore emulator: signed out, not on the list, unverified, on the list, upper and lower case, a missing access list, and collections the rules do not name. Needs Java 21 or newer. |
+| `npm run test:e2e` | The app in a real browser with Playwright, at a desktop and a phone size: search, recipes, the menu, lunches, navigation, an accessibility pass with axe, and no sideways scrolling. Any console error fails a test. |
+
+The browser tests serve `public/` from a small server of their own and open the app with `?demo`. That server always answers 404 for `firebase-config.js`, so the tests see what a clean checkout serves and never load a real config. One file, `tests/e2e/firebase-mode.spec.js`, covers sign-in and what gets written to Firestore, against a stand-in for the Firebase SDK that lives in `tests/e2e/fake-firebase/`. No test talks to a real Firebase project.
+
+Locally the browser tests use the Google Chrome that is already installed. If there is none, run `npx playwright install chromium` and set `CI=1`.
+
+The rules tests start the emulator themselves, under the project id `demo-menu-plan`. Without Java, `npm run test:rules` stops with one line saying so, and `npm test` skips them. CI runs all four layers on every push and pull request.
+
+### Smoke test of a live site
+
+To check a deployed copy from the outside, give the smoke test its address and its Firebase project id:
+
+```sh
+SMOKE_URL=https://your-site.example SMOKE_PROJECT_ID=your-project npm run smoke
+```
+
+It checks that the site answers with the app, that the app's files load, and that Firestore refuses an anonymous read of `recipes`, `weeks` and `config/access`. It only sends anonymous GET requests, and it is never run in CI. With the variables unset it prints how to use it and does nothing.
 
 ## Repository boundary
 

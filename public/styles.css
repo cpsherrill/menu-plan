@@ -215,6 +215,10 @@ main:focus { outline: none; }
 .finder-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-top: 16px; }
 .finder-actions .more { margin: 0; }
 .home-grid { display: grid; gap: 16px; }
+/* Long unbroken text, such as a pasted link, must wrap instead of widening the page,
+   so these grid and flex children are allowed to shrink below their longest word. */
+.panel, .recipe-cols > *, .sec-head h2, .facts li > :last-child, .danger-zone, .confirm > * { min-width: 0; }
+.facts a { overflow-wrap: anywhere; }
 .tag-more { margin-top: 12px; }
 
 /* ---------- day rows (home peek and menu) ---------- */
