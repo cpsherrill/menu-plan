@@ -287,22 +287,24 @@ describe('upper and lower case in addresses', () => {
 });
 
 describe('when config/access is missing or unusable', () => {
+  /* Each request is built only when it is about to be checked. Built all at once,
+     the ones still waiting would be refused with nobody listening for the refusal. */
   const requests = (db) => [
-    db.doc('recipes/soup').get(),
-    db.collection('recipes').get(),
-    db.doc('recipes/new-recipe').set({ title: 'New recipe' }),
-    db.doc('recipes/soup').delete(),
-    db.doc('weeks/2026-05-11').get(),
-    db.doc('weeks/2026-05-11').set({ days: [] }),
-    db.doc('config/access').get(),
-    db.doc('config/access').set({ emails: [MEMBER_EMAIL] }),
+    () => db.doc('recipes/soup').get(),
+    () => db.collection('recipes').get(),
+    () => db.doc('recipes/new-recipe').set({ title: 'New recipe' }),
+    () => db.doc('recipes/soup').delete(),
+    () => db.doc('weeks/2026-05-11').get(),
+    () => db.doc('weeks/2026-05-11').set({ days: [] }),
+    () => db.doc('config/access').get(),
+    () => db.doc('config/access').set({ emails: [MEMBER_EMAIL] }),
   ];
 
   test('with no config/access document, everything is refused to everyone', async () => {
     await adminWrite({ 'config/access': null });
     const freshMember = () => signedIn('uid-member', { email: MEMBER_EMAIL, email_verified: true });
     for (const actor of [signedOut, stranger, unverifiedMember, freshMember]) {
-      for (const request of requests(actor())) await assertFails(request);
+      for (const request of requests(actor())) await assertFails(request());
     }
     assert.equal(await adminRead('config/access'), null, 'nobody can create the list from the app');
     assert.deepEqual(await adminRead('recipes/soup'), SEED['recipes/soup']);
@@ -310,17 +312,17 @@ describe('when config/access is missing or unusable', () => {
 
   test('with an empty list, everything is refused', async () => {
     await adminWrite({ 'config/access': { emails: [] } });
-    for (const request of requests(signedIn('uid-member', { email: MEMBER_EMAIL, email_verified: true }))) await assertFails(request);
+    for (const request of requests(signedIn('uid-member', { email: MEMBER_EMAIL, email_verified: true }))) await assertFails(request());
   });
 
   test('with a config/access document that has no emails field, everything is refused', async () => {
     await adminWrite({ 'config/access': { members: [MEMBER_EMAIL] } });
-    for (const request of requests(signedIn('uid-member', { email: MEMBER_EMAIL, email_verified: true }))) await assertFails(request);
+    for (const request of requests(signedIn('uid-member', { email: MEMBER_EMAIL, email_verified: true }))) await assertFails(request());
   });
 
   test('a list kept in a different config document does not count', async () => {
     await adminWrite({ 'config/access': null, 'config/members': { emails: [MEMBER_EMAIL] } });
-    for (const request of requests(signedIn('uid-member', { email: MEMBER_EMAIL, email_verified: true }))) await assertFails(request);
+    for (const request of requests(signedIn('uid-member', { email: MEMBER_EMAIL, email_verified: true }))) await assertFails(request());
   });
 
   test('access is granted as soon as the address is added, and lost as soon as it is removed', async () => {
