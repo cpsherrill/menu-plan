@@ -1,0 +1,28 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Only people on the household's access list may read or write anything.
+    // The list is the document config/access, field "emails" (lowercase),
+    // and can only be changed from the Firebase console or an admin script.
+    function allowed() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() in
+           get(/databases/$(database)/documents/config/access).data.emails;
+    }
+
+    match /config/{doc} {
+      allow read: if allowed();
+      allow write: if false;
+    }
+
+    match /recipes/{id} {
+      allow read, write: if allowed();
+    }
+
+    match /weeks/{id} {
+      allow read, write: if allowed();
+    }
+  }
+}

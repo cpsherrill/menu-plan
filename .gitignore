@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+*.sqlite3
+*.db
+/private-data/
+/exports/
+/uploads/
+/media/
+
+# Deployment-specific, supplied from the private repo
+.firebaserc
+.firebase/
+public/firebase-config.js
+firebase-debug.log
