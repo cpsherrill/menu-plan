@@ -1,4 +1,4 @@
-/* The weekly menu: dinners and sides for each day, the "also this week" list, and moving between weeks. */
+/* The weekly menu: what is planned for each day, the "also this week" list, and moving between weeks. */
 
 import { test, expect, DAYS, NEXT_WEEK, LAST_WEEK } from './fixtures.js';
 
@@ -15,28 +15,27 @@ test.describe('this week on the menu', () => {
     }
   });
 
-  test('shows each dinner with its sides, linking the ones that are recipes', async ({ app }) => {
+  test('lists everything for dinner, linking the ones that are recipes', async ({ app }) => {
     await app.open('#/menu');
     await expect(app.day('Monday')).toContainText('Monday, May 11: Weeknight veggie stir-fry');
     await expect(app.day('Monday').getByRole('link', { name: 'Weeknight veggie stir-fry' })).toHaveAttribute('href', '#/recipe/demo-veggie-stir-fry');
 
-    await expect(app.day('Tuesday')).toContainText('with Rice');
+    await expect(app.day('Tuesday')).toContainText('Rice');
     await expect(app.day('Tuesday').getByRole('link')).toHaveText(['Taco night']);
 
     await expect(app.day('Wednesday').getByRole('link')).toHaveText(['Three bean chili', 'Jalape\u00f1o cornbread']);
-    await expect(app.day('Wednesday')).toContainText('with Jalape\u00f1o cornbread');
+    await expect(app.day('Wednesday')).toContainText('Jalape\u00f1o cornbread');
 
     await expect(app.day('Friday')).toContainText('Friday, May 15: Pizza out');
     await expect(app.day('Friday').getByRole('link')).toHaveCount(0);
     await expect(app.day('Sunday')).toContainText('Sunday, May 17: Leftovers');
   });
 
-  test('shows how long a linked dinner takes and whether it is quick', async ({ app }) => {
+  test('shows how long each linked recipe takes and whether it is quick', async ({ app }) => {
     await app.open('#/menu');
     await expect(app.day('Monday').locator('.day-meta')).toContainText('20 min');
     await expect(app.day('Monday').locator('.quick')).toHaveText('Quick');
-    await expect(app.day('Saturday').locator('.day-meta')).toContainText('1 hr 20 min');
-    await expect(app.day('Saturday').locator('.quick')).toHaveCount(0);
+    await expect(app.day('Saturday').locator('.day-meta')).toHaveText(['1 hr 20 min', /^15 min\s*Quick$/]);
     await expect(app.day('Friday').locator('.day-meta')).toHaveCount(0);
   });
 
@@ -58,29 +57,29 @@ test.describe('editing a day', () => {
   test('the editor opens with what is planned, cursor in the dinner field', async ({ app }) => {
     await app.open('#/menu');
     const editor = await app.editDay('Thursday');
-    await expect(editor.dinner).toHaveValue('Creamy mushroom pasta');
-    await expect(editor.sides).toHaveValue('Cucumber tomato salad');
+    await expect(editor.dinner).toHaveValue('Creamy mushroom pasta, Cucumber tomato salad');
     await expect(editor.dinner).toBeFocused();
-    await expect(editor.hint).toHaveText('Matches a recipe. It will be linked.');
     /* The other days stay as they were. */
     await expect(app.dinners.locator('form')).toHaveCount(1);
     await expect(app.day('Friday')).toContainText('Pizza out');
   });
 
-  test('offers the recipe titles as suggestions', async ({ app, page }) => {
+  test('suggests recipes and staples, for each thing typed', async ({ app, page }) => {
     await app.open('#/menu');
     const editor = await app.editDay('Friday');
     await expect(editor.dinner).toHaveAttribute('list', 'recipe-titles');
-    const options = await page.locator('#recipe-titles option').evaluateAll((list) => list.map((o) => o.value));
-    expect(options).toHaveLength(14);
-    expect(options).toContain('Tomato basil soup');
+    const options = () => page.locator('#recipe-titles option').evaluateAll((list) => list.map((o) => o.value));
+    await editor.dinner.fill('');
+    expect(await options()).toHaveLength(22);
+    expect(await options()).toContain('Tomato basil soup');
+    await editor.dinner.fill('Pizza out, pe');
+    expect(await options()).toContain('Pizza out, Pears');
   });
 
   test('plain words are saved as plain words', async ({ app }) => {
     await app.open('#/menu');
     const editor = await app.editDay('Friday');
     await editor.dinner.fill('Homemade pizza');
-    await expect(editor.hint).toHaveText('Pick a recipe by name, or type anything.');
     await editor.save.click();
 
     await expect(app.day('Friday')).toContainText('Friday, May 15: Homemade pizza');
@@ -92,7 +91,6 @@ test.describe('editing a day', () => {
     await app.open('#/menu');
     const editor = await app.editDay('Friday');
     await editor.dinner.fill('tomato BASIL soup');
-    await expect(editor.hint).toHaveText('Matches a recipe. It will be linked.');
     await editor.save.click();
 
     const link = app.day('Friday').getByRole('link', { name: 'Tomato basil soup' });
@@ -110,38 +108,36 @@ test.describe('editing a day', () => {
     await app.open('#/menu');
     const editor = await app.editDay('Friday');
     await editor.dinner.fill('Tomato basil');
-    await expect(editor.hint).toHaveText('Pick a recipe by name, or type anything.');
     await editor.save.click();
     await expect(app.day('Friday')).toContainText('Tomato basil');
     await expect(app.day('Friday').getByRole('link')).toHaveCount(0);
   });
 
-  test('sides are separated by commas, and the ones that are recipes are linked', async ({ app }) => {
+  test('things are separated by commas, and the ones that are recipes are linked', async ({ app }) => {
     await app.open('#/menu');
-    await app.planDay('Friday', { dinner: 'Fish', sides: ' garlic green beans ,, Crusty bread,rice ' });
-    await expect(app.day('Friday')).toContainText('with Garlic green beans, Crusty bread, rice');
+    await app.planDay('Friday', { dinner: 'Fish,  garlic green beans ,, Crusty bread,rice ' });
+    await expect(app.day('Friday').locator('.mi')).toHaveText(['Fish', 'Garlic green beans', 'Crusty bread', 'rice']);
     await expect(app.day('Friday').getByRole('link')).toHaveText(['Garlic green beans']);
     await expect(app.day('Friday').getByRole('link')).toHaveAttribute('href', '#/recipe/demo-garlic-green-beans');
 
     const editor = await app.editDay('Friday');
-    await expect(editor.sides).toHaveValue('Garlic green beans, Crusty bread, rice');
+    await expect(editor.dinner).toHaveValue('Fish, Garlic green beans, Crusty bread, rice');
   });
 
-  test('a side may be a recipe whose title contains a comma', async ({ app }) => {
+  test('one of them may be a recipe whose title contains a comma', async ({ app }) => {
     await app.open('#/menu');
     await app.addRecipe({ title: 'Rice, beans and greens' });
     await app.go('#/menu');
-    await app.planDay('Friday', { dinner: 'Fish', sides: 'Salad, rice, beans and greens, Bread' });
-    await expect(app.day('Friday')).toContainText('with Salad, Rice, beans and greens, Bread');
+    await app.planDay('Friday', { dinner: 'Fish, Salad, rice, beans and greens, Bread' });
+    await expect(app.day('Friday').locator('.mi')).toHaveText(['Fish', 'Salad', 'Rice, beans and greens', 'Bread']);
     await expect(app.day('Friday').getByRole('link')).toHaveText(['Rice, beans and greens']);
   });
 
   test('clearing a day leaves it with nothing planned', async ({ app }) => {
     await app.open('#/menu');
-    await app.planDay('Thursday', { dinner: '', sides: '' });
+    await app.planDay('Thursday', { dinner: '' });
     await expect(app.day('Thursday')).toContainText('Thursday, May 14: Nothing planned');
     await expect(app.day('Thursday').getByRole('link')).toHaveCount(0);
-    await expect(app.day('Thursday')).not.toContainText('with');
   });
 
   test('Enter in the dinner field saves the day', async ({ app }) => {
@@ -192,11 +188,11 @@ test.describe('editing a day', () => {
 
   test("an edit to tonight's dinner shows on the home page", async ({ app, page }) => {
     await app.open('#/menu');
-    await app.planDay('Wednesday', { dinner: 'Fish tacos', sides: 'Slaw' });
+    await app.planDay('Wednesday', { dinner: 'Fish tacos, Slaw' });
     await app.navLink('Recipes').click();
     const tonight = page.getByRole('region', { name: "This week's dinners" }).getByRole('listitem').first();
     await expect(tonight).toContainText('Wednesday, May 13: Fish tacos');
-    await expect(tonight).toContainText('with Slaw');
+    await expect(tonight).toContainText('Slaw');
   });
 });
 
@@ -328,7 +324,7 @@ test.describe('moving between weeks', () => {
 
   test('a plan made for next week is still there after looking at other weeks, and this week is untouched', async ({ app, page }) => {
     await app.open('#/menu/' + NEXT_WEEK);
-    await app.planDay('Monday', { dinner: 'Lentil soup', sides: 'Bread' });
+    await app.planDay('Monday', { dinner: 'Lentil soup, Bread' });
     await expect(app.day('Monday')).toContainText('Monday, May 18: Lentil soup');
 
     await changeWeek(page).getByRole('link', { name: 'This week' }).click();
@@ -336,7 +332,7 @@ test.describe('moving between weeks', () => {
 
     await changeWeek(page).getByRole('link', { name: 'Next week' }).click();
     await expect(app.day('Monday')).toContainText('Monday, May 18: Lentil soup');
-    await expect(app.day('Monday')).toContainText('with Bread');
+    await expect(app.day('Monday')).toContainText('Bread');
     await expect(app.dinners.getByText('Nothing planned')).toHaveCount(6);
   });
 

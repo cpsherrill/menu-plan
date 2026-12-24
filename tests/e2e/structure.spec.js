@@ -185,7 +185,7 @@ test.describe('long text', () => {
     await app.expectNoSidewaysScroll();
 
     await app.go('#/menu');
-    await app.planDay('Wednesday', { dinner: 'Pie ' + LONG_WORD, sides: LONG_LINK + ', salad' });
+    await app.planDay('Wednesday', { dinner: 'Pie ' + LONG_WORD + ', ' + LONG_LINK + ', salad' });
     await app.also.getByRole('button', { name: 'Edit also this week' }).click();
     await app.also.getByRole('textbox').fill(LONG_LINK);
     await app.also.getByRole('button', { name: 'Save', exact: true }).click();

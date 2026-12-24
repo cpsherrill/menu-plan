@@ -6,7 +6,7 @@ import {
   search, highlight, tagCounts, recipeTags, isHeading, headingText, normalize, byTitle,
   escapeHtml as esc,
 } from './search.js';
-import { MEALS, MEAL_NAMES, isFilled, mealItems, addToMeal, moveItem } from './week.js';
+import { MEALS, MEAL_NAMES, isFilled, mealItems, addToMeal, removeFromMeal, moveItem, dayFromStored, dayToStored } from './week.js';
 import { photoMeta, photoSrc, thumbSrc, preparePhoto } from './photo.js';
 
 const app = document.getElementById('app');
@@ -15,6 +15,7 @@ const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const DEFAULT_GROUPS = ['Carb', 'Protein', 'Vegetable', 'Fruit'];
+const STAPLE_GROUPS = ['Carb', 'Fruit', 'Vegetable', 'Protein'];
 const GROUP_ICON = { carb: 'bread', protein: 'egg', vegetable: 'carrot', fruit: 'apple' };
 /* The home page shows every tag until there are more than this many (plus two). */
 const TAG_LIMIT = 30;
@@ -30,7 +31,7 @@ const fmtLong = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric'
 let store = null;
 let auth = { status: 'loading', user: null };
 let recipes = null;            /* null until the first snapshot arrives */
-let sides = null;              /* things with no recipe, like pears: stored with the recipes, as kind 'side' */
+let staples = null;            /* things with no recipe, like pears: stored with the recipes, as kind 'staple' */
 let recipesError = false;
 let byId = new Map();
 let byNormTitle = new Map();
@@ -44,6 +45,7 @@ const drafts = new Map();      /* unsaved recipe form values, by recipe id or "n
 const photos = new Map();      /* recipe id -> { v, src } */
 let photoLoading = '';         /* "id:v" of the photo being fetched */
 const freshPhotoUi = () => ({ open: false, busy: false, error: '', confirm: false });
+const freshStaplesUi = () => ({ tag: '', add: null, edit: null, editIn: '' });
 const wake = { on: false, sentinel: null };
 const ui = {
   typed: '',
@@ -52,7 +54,7 @@ const ui = {
   formReady: false,
   justSaved: null,
   photo: freshPhotoUi(),
-  editSide: null,
+  staples: freshStaplesUi(),
   menu: { editDay: null, editAlso: false, editLunch: false, lunchDay: 0 },
 };
 const startIndex = window.navigation && navigation.currentEntry ? navigation.currentEntry.index : null;
@@ -97,7 +99,7 @@ function list(v) {
   if (typeof v === 'string') return v.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   return [];
 }
-const isSide = (r) => !!r && r.kind === 'side';
+const isStaple = (r) => !!r && r.kind === 'staple';
 const titleOf = (r) => r.title || 'Untitled recipe';
 const recipeHref = (id) => '#/recipe/' + encodeURIComponent(id);
 const searchHref = (q) => '#/search/' + encodeURIComponent(q);
@@ -195,7 +197,7 @@ function parseRoute() {
     const id = dec(parts[1]);
     return parts[2] === 'edit' ? { view: 'form', id } : { view: 'recipe', id };
   }
-  if (head === 'sides') return { view: 'sides' };
+  if (head === 'staples') return { view: 'staples' };
   if (head === 'menu') {
     const day = parts[1] ? parseDay(dec(parts[1])) : null;
     return { view: 'menu', weekId: day ? weekIdOf(day) : weekIdOf() };
@@ -232,7 +234,7 @@ function handleRoute() {
   const keepKey = sameMenu && active ? active.getAttribute('data-fk') : null;
   if (!sameMenu || prev.weekId !== route.weekId) resetMenuUi();
   if (route.view !== 'find') ui.showAllTags = false;
-  ui.editSide = null;
+  ui.staples = freshStaplesUi();
   ui.formReady = false;
   renderRoute();
 
@@ -257,15 +259,15 @@ function focusAfterRoute(keepKey) {
 
 function renderRoute() {
   $$('[data-nav]').forEach((a) => {
-    const on = a.getAttribute('data-nav') === (route.view === 'menu' || route.view === 'sides' ? route.view : 'recipes');
+    const on = a.getAttribute('data-nav') === (route.view === 'menu' || route.view === 'staples' ? route.view : 'recipes');
     a.classList.toggle('is-active', on);
-    const exact = on && ((route.view === 'find' && route.mode === 'home') || route.view === 'sides' || (route.view === 'menu' && route.weekId === weekIdOf()));
+    const exact = on && ((route.view === 'find' && route.mode === 'home') || route.view === 'staples' || (route.view === 'menu' && route.weekId === weekIdOf()));
     if (exact) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   if (route.view === 'find') renderFind();
   else if (route.view === 'recipe') renderRecipe();
   else if (route.view === 'form') renderForm();
-  else if (route.view === 'sides') renderSides();
+  else if (route.view === 'staples') renderStaples();
   else renderMenu();
 }
 
@@ -285,7 +287,7 @@ function stopData() {
   weeks.forEach((w) => { if (w.unsub) w.unsub(); });
   weeks.clear();
   recipes = null;
-  sides = null;
+  staples = null;
   byId = new Map();
   byNormTitle = new Map();
   drafts.clear();
@@ -303,11 +305,11 @@ function onRecipes(items) {
     .map((r) => ({ ...r, title: str(r.title) }))
     .sort(byTitle);
   recipesError = false;
-  recipes = all.filter((r) => !isSide(r));
-  sides = all.filter(isSide);
+  recipes = all.filter((r) => !isStaple(r));
+  staples = all.filter(isStaple);
   byId = new Map(all.map((r) => [r.id, r]));
   byNormTitle = new Map();
-  for (const r of [...recipes, ...sides]) {
+  for (const r of [...recipes, ...staples]) {
     const key = normalize(r.title);
     if (key && !byNormTitle.has(key)) byNormTitle.set(key, r);
   }
@@ -321,8 +323,8 @@ function onRecipes(items) {
     keepFocus(app, renderRecipe);
   } else if (route.view === 'form') {
     if (!ui.formReady) renderForm();
-  } else if (route.view === 'sides') {
-    if ($('#sides-list')) renderSideList(); else renderSides();
+  } else if (route.view === 'staples') {
+    refreshStaples();
   } else if (route.view === 'menu') {
     fillTitleList();
     if (ui.menu.editDay === null && $('#menu-days')) renderDays();
@@ -345,13 +347,9 @@ function normCategories(cats) {
 function normWeek(data) {
   const d = data && typeof data === 'object' ? data : {};
   const days = DAYS.map((_, i) => {
-    const x = Array.isArray(d.days) && d.days[i] && typeof d.days[i] === 'object' ? d.days[i] : {};
-    return {
-      dinner: normItem(x.dinner),
-      sides: (Array.isArray(x.sides) ? x.sides : []).map(normItem).filter(isFilled),
-      breakfast: (Array.isArray(x.breakfast) ? x.breakfast : []).map(normItem).filter(isFilled),
-      lunch: (Array.isArray(x.lunch) ? x.lunch : []).map(normItem).filter(isFilled),
-    };
+    const day = dayFromStored(Array.isArray(d.days) ? d.days[i] : null);
+    for (const meal of MEALS) day[meal] = day[meal].map(normItem).filter(isFilled);
+    return day;
   });
   const lunch = d.lunch && typeof d.lunch === 'object' ? d.lunch : {};
   const picks = {};
@@ -365,6 +363,8 @@ function normWeek(data) {
   }
   return { days, also: list(d.also), lunch: { categories: normCategories(lunch.categories), picks } };
 }
+
+const saveWeek = (id, week) => store.saveWeek(id, { ...week, days: week.days.map(dayToStored) });
 
 function weekEntry(id) {
   let w = weeks.get(id);
@@ -411,16 +411,17 @@ function resolveItem(item) {
   const recipe = item && item.recipeId ? byId.get(item.recipeId) || null : null;
   return { recipe, title: recipe ? titleOf(recipe) : (item && item.text) || '' };
 }
-const itemHtml = (x) => (x.recipe && !isSide(x.recipe) ? '<a href="' + recipeHref(x.recipe.id) + '">' + esc(x.title) + '</a>' : esc(x.title));
+const itemHtml = (x) => (x.recipe && !isStaple(x.recipe) ? '<a href="' + recipeHref(x.recipe.id) + '">' + esc(x.title) + '</a>' : esc(x.title));
 
-/* Typed text becomes a link to a recipe, or a side, when it is exactly its title. */
+/* Typed text becomes a link to a recipe, or a staple, when it is exactly its title. */
 function toItem(text) {
   const t = String(text || '').trim();
   if (!t) return null;
   const r = byNormTitle.get(normalize(t));
   return r ? { recipeId: r.id, text: titleOf(r) } : { recipeId: null, text: t };
 }
-function parseSides(text) {
+/* Things typed with commas between them. */
+function parseItems(text) {
   const parts = String(text || '').split(',').map((s) => s.trim()).filter(Boolean);
   const out = [];
   for (let i = 0; i < parts.length;) {
@@ -650,8 +651,8 @@ function card(r, lines, q) {
 }
 
 /* The plus that opens the day and meal picker for one recipe. */
-function addButton(r, small) {
-  const attrs = ' data-action="add-to-menu" data-id="' + esc(r.id) + '" data-fk="add-' + esc(r.id) + '" aria-haspopup="dialog"';
+function addButton(r, small, key = r.id) {
+  const attrs = ' data-action="add-to-menu" data-id="' + esc(r.id) + '" data-fk="add-' + esc(key) + '" aria-haspopup="dialog"';
   return small
     ? '<button type="button" class="icon-btn icon-btn-line add-btn"' + attrs + ' title="Add to the menu" aria-label="Add ' + esc(titleOf(r)) + ' to the menu">' + ico('plus', 20, 2.2) + '</button>'
     : '<button type="button" class="btn btn-sm"' + attrs + '>' + ico('plus', 18, 2.4) + 'Add to menu</button>';
@@ -723,7 +724,7 @@ function notFoundHtml() {
 function renderRecipe() {
   if (recipes === null) { app.innerHTML = loadingHtml(); return; }
   const r = byId.get(route.id);
-  if (!r || isSide(r)) {
+  if (!r || isStaple(r)) {
     document.title = 'Menu Plan';
     app.innerHTML = ui.justSaved === route.id ? loadingHtml() : notFoundHtml();
     return;
@@ -982,9 +983,10 @@ function readForm(form) {
   };
 }
 /* Tags in use, most used first, not counting the Quick that the quick marker implies. */
-const knownTags = () => tagCounts((recipes || []).map((r) => ({ tags: r.tags }))).map((t) => t.tag);
+const tagsIn = (items) => tagCounts((items || []).map((r) => ({ tags: r.tags }))).map((t) => t.tag);
+const knownTags = () => tagsIn(recipes);
 function parseTags(text) {
-  const known = new Map(knownTags().map((t) => [t.toLowerCase(), t]));
+  const known = new Map([...tagsIn(staples), ...knownTags()].map((t) => [t.toLowerCase(), t]));
   const seen = new Set();
   const out = [];
   for (const raw of String(text || '').split(',')) {
@@ -1016,7 +1018,7 @@ function areaField(name, label, value, opts = {}) {
 function renderForm() {
   if (recipes === null) { app.innerHTML = loadingHtml(); return; }
   const editing = route.id != null;
-  const r = editing && !isSide(byId.get(route.id)) ? byId.get(route.id) : null;
+  const r = editing && !isStaple(byId.get(route.id)) ? byId.get(route.id) : null;
   if (editing && !r) { document.title = 'Menu Plan'; app.innerHTML = notFoundHtml(); return; }
   document.title = (editing ? 'Edit ' + titleOf(r) : 'Add a recipe') + ', Menu Plan';
   const draft = drafts.get(formKey());
@@ -1158,106 +1160,176 @@ async function deleteRecipe(btn) {
   }
 }
 
-/* ---------- sides: things for the menu that need no recipe ---------- */
+/* ---------- staples: things for the menu that need no recipe, browsed by food group ---------- */
 
-function renderSides() {
-  document.title = 'Sides, Menu Plan';
-  const head = '<div class="wrap"><header class="page-head"><h1>Sides</h1><p>Pears, tortillas, chips: things for the menu that need no recipe.</p></header>';
-  if (sides === null) {
+const groupsOf = (s) => STAPLE_GROUPS.filter((g) => Array.isArray(s.groups) && s.groups.includes(g));
+const stapleKey = (id, group) => 'staple-' + id + '-' + group;
+
+function renderStaples() {
+  document.title = 'Staples, Menu Plan';
+  const head = '<div class="wrap"><header class="page-head"><h1>Staples</h1><p>Things for the menu that need no recipe.</p></header>';
+  if (staples === null) {
     app.innerHTML = head + (recipesError
-      ? '<div class="panel empty"><h2>The sides did not load</h2><p>Check your connection, then reload the page.</p></div>'
+      ? '<div class="panel empty"><h2>The staples did not load</h2><p>Check your connection, then reload the page.</p></div>'
       : loadingHtml()) + '</div>';
     return;
   }
-  app.innerHTML = head +
-    '<form class="side-form" data-form="side-new" novalidate><div class="field"><label for="side-new">Add sides</label>' +
-    '<div class="side-row"><input class="input" id="side-new" name="names" type="text" autocomplete="off" enterkeyhint="done" aria-describedby="side-new-hint">' +
-    '<button type="submit" class="btn">Add</button></div>' +
-    '<p class="hint" id="side-new-hint">Separate with commas to add a few at once.</p></div>' +
-    '<p class="form-error" data-error role="alert" hidden></p></form>' +
-    '<div id="sides-list"></div></div>';
-  renderSideList();
+  app.innerHTML = head + '<div id="staples-body"></div></div>';
+  drawStaples();
 }
 
-function renderSideList() {
-  const el = $('#sides-list');
-  if (!el || sides === null) return;
-  /* Leave a half-typed name alone, unless that side is gone. */
-  if (ui.editSide && $('[data-form="side"]', el) && isSide(byId.get(ui.editSide))) return;
-  const html = sides.length
-    ? '<ul class="side-list" role="list" aria-label="Sides">' + sides.map((s) => {
-      const name = esc(titleOf(s));
-      if (s.id === ui.editSide) {
-        return '<li class="side is-editing"><form class="side-form" data-form="side" data-id="' + esc(s.id) + '" novalidate>' +
-          '<div class="field"><label for="side-name">Name</label>' +
-          '<input class="input" id="side-name" name="name" type="text" value="' + name + '" autocomplete="off"></div>' +
-          '<p class="form-error" data-error role="alert" hidden></p>' +
-          '<div class="form-actions"><button type="submit" class="btn btn-sm">Save</button>' +
-          '<button type="button" class="btn btn-ghost btn-sm" data-action="cancel-side">Cancel</button>' +
-          '<button type="button" class="btn btn-danger-line btn-sm" data-action="delete-side">Delete</button></div></form></li>';
-      }
-      return '<li class="side"><span class="side-name">' + name + '</span>' +
-        '<button type="button" class="icon-btn" data-action="edit-side" data-id="' + esc(s.id) + '" data-fk="side-' + esc(s.id) + '" aria-label="Edit ' + name + '">' + ico('pencil', 20) + '</button>' +
-        addButton(s, true) + '</li>';
-    }).join('') + '</ul>'
-    : '<div class="panel empty"><h2>No sides yet</h2><p>Add the things you put on the menu again and again.</p></div>';
+/* New data arrived. Leave an open form alone, unless the staple in it is gone. */
+function refreshStaples() {
+  if (!$('#staples-body')) { renderStaples(); return; }
+  const { edit, add } = ui.staples;
+  if (add || (edit && isStaple(byId.get(edit)))) return;
+  drawStaples();
+}
+
+function drawStaples() {
+  const el = $('#staples-body');
+  if (!el || staples === null) return;
+  const tags = tagsIn(staples);
+  if (!tags.includes(ui.staples.tag)) ui.staples.tag = '';
+  const { tag } = ui.staples;
+  const shown = tag ? staples.filter((s) => recipeTags(s).some((t) => t.toLowerCase() === tag.toLowerCase())) : staples;
+  const loose = shown.filter((s) => !groupsOf(s).length);
+  const html = (tags.length
+    ? '<div class="chips staple-tags" role="group" aria-label="Show only">' + tags.map((t, i) =>
+      '<button type="button" class="chip chip-toggle" data-action="staple-tag" data-tag="' + esc(t) + '" data-fk="staple-tag-' + i + '" aria-pressed="' + (t === tag) + '">' + esc(t) + '</button>').join('') + '</div>'
+    : '') +
+    '<div class="staple-groups">' +
+    STAPLE_GROUPS.map((g) => stapleGroup(g, shown.filter((s) => groupsOf(s).includes(g)))).join('') +
+    (loose.length ? stapleGroup('', loose) : '') + '</div>';
   keepFocus(el, () => { el.innerHTML = html; });
 }
 
-function closeSide(id) {
-  ui.editSide = null;
-  renderSideList();
-  focusKey('side-' + id);
+/* One food group. With no name, the staples that are in none. */
+function stapleGroup(group, items) {
+  const id = 'h-staples-' + (group || 'other').toLowerCase();
+  const icon = GROUP_ICON[group.toLowerCase()];
+  let h = '<section class="panel staple-group" aria-labelledby="' + id + '"><div class="panel-head">' +
+    '<h2 id="' + id + '" class="legend-in">' + (icon ? '<span class="g-ico">' + ico(icon, 20) + '</span>' : '') + (group || 'No group yet') + '</h2>' +
+    (group && ui.staples.add !== group
+      ? '<button type="button" class="link-btn" data-action="add-staple" data-group="' + group + '" data-fk="staple-add-' + group + '">Add<span class="vh"> to ' + group + '</span></button>'
+      : '') + '</div>';
+  if (group && ui.staples.add === group) {
+    h += '<form class="staple-form" data-form="staple-new" data-group="' + group + '" novalidate>' +
+      '<div class="field"><label for="staple-new">Add to ' + group + '</label>' +
+      '<input class="input" id="staple-new" name="names" type="text" autocomplete="off" enterkeyhint="done" aria-describedby="staple-new-hint">' +
+      '<p class="hint" id="staple-new-hint">Separate with commas to add a few at once.</p></div>' +
+      '<p class="form-error" data-error role="alert" hidden></p>' +
+      '<div class="form-actions"><button type="submit" class="btn btn-sm">Add</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-action="close-staple-add">Done</button></div></form>';
+  }
+  h += items.length
+    ? '<ul class="staple-list" role="list">' + items.map((s) => stapleRow(s, group)).join('') + '</ul>'
+    : '<p class="quiet">' + (ui.staples.tag ? 'Nothing here tagged ' + esc(ui.staples.tag) + '.' : 'Nothing here yet.') + '</p>';
+  return h + '</section>';
 }
 
-async function addSides(form) {
-  const input = form.elements.names;
-  const error = $('[data-error]', form);
+function stapleRow(s, group) {
+  const name = esc(titleOf(s));
+  const tags = recipeTags(s);
+  if (s.id === ui.staples.edit && group === ui.staples.editIn) {
+    return '<li class="staple is-editing"><form class="staple-form" data-form="staple" data-id="' + esc(s.id) + '" novalidate>' +
+      '<div class="field"><label for="staple-name">Name</label>' +
+      '<input class="input" id="staple-name" name="name" type="text" value="' + name + '" autocomplete="off"></div>' +
+      '<fieldset class="field"><legend>Food groups</legend><div class="checks">' + STAPLE_GROUPS.map((g) =>
+        '<label class="check"><input type="checkbox" name="groups" value="' + g + '"' + (groupsOf(s).includes(g) ? ' checked' : '') + '>' + g + '</label>').join('') + '</div></fieldset>' +
+      '<div class="field"><label for="staple-tags">Tags</label>' +
+      '<input class="input" id="staple-tags" name="tags" type="text" value="' + esc(tags.join(', ')) + '" autocomplete="off" aria-describedby="staple-tags-hint">' +
+      '<p class="hint" id="staple-tags-hint">Separate with commas, like Gluten-free, Vegetarian.</p></div>' +
+      '<p class="form-error" data-error role="alert" hidden></p>' +
+      '<div class="form-actions"><button type="submit" class="btn btn-sm">Save</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-action="cancel-staple">Cancel</button>' +
+      '<button type="button" class="btn btn-danger-line btn-sm" data-action="delete-staple">Delete</button></div></form></li>';
+  }
+  return '<li class="staple"><div class="staple-text"><span class="staple-name">' + name + '</span>' +
+    (tags.length ? '<span class="staple-meta">' + esc(tags.join(' \u00b7 ')) + '</span>' : '') + '</div>' +
+    '<button type="button" class="icon-btn" data-action="edit-staple" data-id="' + esc(s.id) + '" data-group="' + group + '" data-fk="' + esc(stapleKey(s.id, group)) + '" aria-label="Edit ' + name + '">' + ico('pencil', 20) + '</button>' +
+    addButton(s, true, s.id + '-' + group) + '</li>';
+}
+
+function closeStaple() {
+  const { edit, editIn } = ui.staples;
+  ui.staples = { ...ui.staples, edit: null, editIn: '' };
+  drawStaples();
+  const s = byId.get(edit);
+  if (!focusKey(stapleKey(edit, editIn)) && !(s && focusKey(stapleKey(edit, groupsOf(s)[0] || '')))) app.focus({ preventScroll: true });
+}
+function closeStapleAdd() {
+  const group = ui.staples.add;
+  ui.staples = { ...ui.staples, add: null };
+  drawStaples();
+  focusKey('staple-add-' + group);
+}
+
+/* Adds each name typed to one food group. A staple already in another group joins this one too. */
+async function addStaples(form) {
+  const group = form.dataset.group;
+  const typed = form.elements.names.value;
   const seen = new Set();
-  const names = [];
+  const todo = [];
   const known = [];
-  for (const name of input.value.split(',').map((s) => s.trim()).filter(Boolean)) {
+  for (const name of typed.split(',').map((s) => s.trim()).filter(Boolean)) {
     const key = normalize(name);
     if (seen.has(key)) continue;
     seen.add(key);
-    if (key && byNormTitle.has(key)) known.push(titleOf(byNormTitle.get(key))); else names.push(name);
+    const same = key ? byNormTitle.get(key) : null;
+    if (!same) {
+      todo.push({ name, data: { kind: 'staple', title: name, groups: [group], tags: [], ingredients: [], steps: [], origin: 'app', legacy: null } });
+    } else if (isStaple(same) && !groupsOf(same).includes(group)) {
+      todo.push({ name: titleOf(same), data: { id: same.id, groups: [...groupsOf(same), group] } });
+    } else {
+      known.push(titleOf(same) + (isStaple(same) ? '' : ' (a recipe)'));
+    }
   }
-  showError(error, !names.length && !known.length ? 'Type a name first.' : known.length ? 'Already in your sides or recipes: ' + joinNames(known) + '.' : '');
-  if (!names.length) { input.focus(); return; }
+  const already = known.length ? 'Already have ' + joinNames(known) + '.' : '';
+  if (!todo.length) {
+    showError($('[data-error]', form), already || 'Type a name first.');
+    form.elements.names.focus();
+    return;
+  }
   setBusy(form, true);
-  const results = await Promise.allSettled(names.map((title) =>
-    store.saveRecipe({ kind: 'side', title, tags: [], ingredients: [], steps: [], origin: 'app', legacy: null })));
-  const failed = names.filter((_, i) => results[i].status === 'rejected');
-  const added = names.filter((_, i) => results[i].status !== 'rejected');
-  if (added.length) toast('Added ' + joinNames(added));
-  if (!form.isConnected) return;
-  setBusy(form, false);
+  const results = await Promise.allSettled(todo.map((x) => store.saveRecipe(x.data)));
+  const names = (status) => todo.filter((_, i) => results[i].status === status).map((x) => x.name);
+  const failed = names('rejected');
+  if (failed.length < todo.length) toast('Added ' + joinNames(names('fulfilled')) + ' to ' + group);
+  if (route.view !== 'staples' || ui.staples.add !== group) return;
+  drawStaples();
+  const input = $('#staple-new');
+  if (!input) return;
   input.value = failed.join(', ');
-  if (failed.length) showError(error, SAVE_FAILED);
+  showError($('[data-error]', input.form), failed.length ? SAVE_FAILED : already);
   input.focus();
 }
 
-async function saveSide(form) {
+async function saveStaple(form) {
   const id = form.dataset.id;
   const title = form.elements.name.value.trim();
+  const groups = $$('input[name="groups"]:checked', form).map((x) => x.value);
   const error = $('[data-error]', form);
   const same = byNormTitle.get(normalize(title));
-  const problem = !title ? 'Type a name first.' : same && same.id !== id ? 'Already in your sides or recipes: ' + titleOf(same) + '.' : '';
+  const problem = !title ? 'Type a name first.'
+    : same && same.id !== id ? 'Already have ' + titleOf(same) + (isStaple(same) ? '.' : ' (a recipe).')
+    : !groups.length ? 'Pick at least one food group.' : '';
   showError(error, problem);
-  if (problem) { form.elements.name.focus(); return; }
+  if (problem) { (title && !groups.length ? $('input[name="groups"]', form) : form.elements.name).focus(); return; }
+  const tags = parseTags(form.elements.tags.value);
   setBusy(form, true);
   try {
-    await store.saveRecipe({ id, title });
+    await store.saveRecipe({ id, title, groups, tags });
   } catch (err) {
     setBusy(form, false);
     showError(error, SAVE_FAILED);
     return;
   }
-  if (ui.editSide === id) closeSide(id);
+  if (route.view === 'staples' && ui.staples.edit === id) closeStaple();
 }
 
 /* Days that already have it keep its name, as plain words. */
-async function deleteSide(form) {
+async function deleteStaple(form) {
   const id = form.dataset.id;
   const name = titleOf(byId.get(id) || {});
   setBusy(form, true);
@@ -1269,11 +1341,11 @@ async function deleteSide(form) {
     return;
   }
   toast('Deleted ' + name);
-  if (route.view !== 'sides') return;
-  if (ui.editSide === id) ui.editSide = null;
-  renderSideList();
-  const input = $('#side-new');
-  if (input) input.focus();
+  if (route.view === 'staples' && (ui.staples.edit === id || !ui.staples.edit)) {
+    ui.staples = { ...ui.staples, edit: null, editIn: '' };
+    drawStaples();
+    app.focus({ preventScroll: true });
+  }
 }
 
 /* ---------- menu ---------- */
@@ -1284,30 +1356,27 @@ function menuItem(x, meal, canDrag) {
     ? '<span class="mi" draggable="true" data-meal="' + meal + '" data-at="' + x.at + '" title="Drag to another day">' + itemHtml(x) + '</span>'
     : itemHtml(x);
 }
+function itemMeta(recipe) {
+  const time = recipe ? timeLabel(recipe.minutes) : '';
+  const meta = (time ? timeHtml(time, 15) : '') + (recipe && recipe.quick === true ? quickBadge() : '');
+  return meta ? ' <span class="day-meta">' + meta + '</span>' : '';
+}
 /* `full` is the menu page: every meal, times, and items that can be dragged.
    Without it this is the short dinner row on the home page. */
 function dayInner(day, i, weekId, full) {
   const date = parseDay(shiftDay(weekId, i));
   const resolved = (meal) => mealItems(day, meal).map((x, at) => ({ ...resolveItem(x), at }));
-  const dinner = resolved('dinner');
-  const main = isFilled(day.dinner) ? dinner[0] : null;
-  const din = main && main.title ? main : null;
-  const sides = dinner.slice(main ? 1 : 0).filter((x) => x.title);
+  const dinner = resolved('dinner').filter((x) => x.title);
   const others = full
     ? ['breakfast', 'lunch'].map((meal) => ({ meal, items: resolved(meal).filter((x) => x.title) })).filter((m) => m.items.length)
     : [];
   const label = '<span class="vh">' + DAYS[i] + ', ' + fmtLong.format(date) + ': </span>';
   let h = '<div class="tile"><span class="dow">' + DAYS[i].slice(0, 3) + '</span><span class="num">' + date.getDate() + '</span></div><div class="day-body">';
   if (weekId === weekIdOf() && i === (new Date().getDay() + 6) % 7) h += '<p class="tonight">Tonight</p>';
-  h += din
-    ? '<p class="dish">' + label + menuItem(din, 'dinner', full) + '</p>'
-    : '<p class="dish is-empty">' + label + (sides.length ? 'No main dish yet' : others.length ? 'No dinner planned' : 'Nothing planned') + '</p>';
-  if (sides.length) h += '<p class="sides">with ' + sides.map((x) => menuItem(x, 'dinner', full)).join(', ') + '</p>';
-  if (full && din && din.recipe) {
-    const time = timeLabel(din.recipe.minutes);
-    const meta = (time ? timeHtml(time, 15) : '') + (din.recipe.quick === true ? quickBadge() : '');
-    if (meta) h += '<p class="day-meta">' + meta + '</p>';
-  }
+  /* One line for each thing, with how long it takes when it is a recipe that says. */
+  h += dinner.length
+    ? dinner.map((x, n) => '<p class="dish">' + (n ? '' : label) + menuItem(x, 'dinner', full) + (full ? itemMeta(x.recipe) : '') + '</p>').join('')
+    : '<p class="dish is-empty">' + label + (others.length ? 'No dinner planned' : 'Nothing planned') + '</p>';
   for (const m of others) {
     h += '<p class="meal"><span class="label">' + MEAL_NAMES[m.meal] + '</span>' + m.items.map((x) => menuItem(x, m.meal, full)).join(', ') + '</p>';
   }
@@ -1350,9 +1419,11 @@ function renderMenuSections() {
   if (!ui.menu.editAlso) renderAlso();
   if (!ui.menu.editLunch) renderLunch();
 }
-function fillTitleList() {
+/* Suggestions for the last thing typed in a meal, keeping what comes before it. */
+function fillTitleList(typed = '') {
   const dl = $('#recipe-titles');
-  if (dl) dl.innerHTML = (recipes || []).map((r) => '<option value="' + esc(titleOf(r)) + '"></option>').join('');
+  const before = typed.slice(0, typed.lastIndexOf(',') + 1).trim();
+  if (dl) dl.innerHTML = [...(recipes || []), ...(staples || [])].map((r) => '<option value="' + esc((before ? before + ' ' : '') + titleOf(r)) + '"></option>').join('');
 }
 
 function renderDays() {
@@ -1367,22 +1438,14 @@ function renderDays() {
         '<button type="button" class="icon-btn" data-action="edit-day" data-day="' + i + '" data-fk="day-' + i + '" aria-label="Edit ' + DAYS[i] + '">' + ico('pencil', 20) + '</button></li>';
     }
     const date = parseDay(shiftDay(route.weekId, i));
-    const dinner = resolveItem(day.dinner).title;
-    const names = (items) => items.map((s) => resolveItem(s).title).filter(Boolean).join(', ');
-    const sides = names(day.sides);
-    const extra = (meal) => '<div class="field"><label for="day-' + meal + '">' + MEAL_NAMES[meal] + '</label>' +
-      '<input class="input" id="day-' + meal + '" name="' + meal + '" type="text" value="' + esc(names(day[meal])) + '" autocomplete="off" aria-describedby="day-' + meal + '-hint">' +
-      '<p class="hint" id="day-' + meal + '-hint">Separate with commas.</p></div>';
+    const names = (meal) => mealItems(day, meal).map((x) => resolveItem(x).title).filter(Boolean).join(', ');
+    const field = (meal, label) => '<div class="field"><label for="day-' + meal + '">' + label + '</label>' +
+      '<input class="input" id="day-' + meal + '" name="' + meal + '" type="text" list="recipe-titles" data-meal-field value="' + esc(names(meal)) + '" autocomplete="off" aria-describedby="day-hint"></div>';
     return '<li class="day is-editing" data-day="' + i + '">' +
       '<div class="tile"><span class="dow">' + DAYS[i].slice(0, 3) + '</span><span class="num">' + date.getDate() + '</span></div>' +
       '<form class="day-form" data-form="day" data-day="' + i + '" novalidate>' +
-      '<div class="field"><label for="day-dinner">' + DAYS[i] + ' dinner</label>' +
-      '<input class="input" id="day-dinner" name="dinner" type="text" list="recipe-titles" value="' + esc(dinner) + '" autocomplete="off" aria-describedby="day-dinner-hint">' +
-      '<p class="hint" id="day-dinner-hint">' + dinnerHint(dinner) + '</p></div>' +
-      '<div class="field"><label for="day-sides">Sides</label>' +
-      '<input class="input" id="day-sides" name="sides" type="text" value="' + esc(sides) + '" autocomplete="off" aria-describedby="day-sides-hint">' +
-      '<p class="hint" id="day-sides-hint">Separate sides with commas.</p></div>' +
-      extra('breakfast') + extra('lunch') +
+      field('dinner', DAYS[i] + ' dinner') + field('breakfast', 'Breakfast') + field('lunch', 'Lunch') +
+      '<p class="hint" id="day-hint">Separate things with commas. Recipes are linked by name.</p>' +
       '<p class="form-error" data-error role="alert" hidden></p>' +
       '<div class="form-actions"><button type="submit" class="btn btn-sm">Save</button>' +
       '<button type="button" class="btn btn-ghost btn-sm" data-action="cancel-day">Cancel</button></div>' +
@@ -1390,12 +1453,6 @@ function renderDays() {
   }).join('');
   keepFocus(el, () => { el.innerHTML = html; });
 }
-function dinnerHint(text) {
-  const item = toItem(text);
-  if (item && item.recipeId) return isSide(byId.get(item.recipeId)) ? 'On your sides list.' : 'Matches a recipe. It will be linked.';
-  return 'Pick a recipe by name, or type anything.';
-}
-
 function renderAlso() {
   const el = $('#menu-also');
   const wk = weekState(route.weekId);
@@ -1490,7 +1547,7 @@ async function commitWeek(mutate, { form = null, instant = null, after = null } 
   if (form) { showError($('[data-error]', form), ''); setBusy(form, true); }
   if (instant) instant();
   try {
-    await store.saveWeek(id, next);
+    await saveWeek(id, next);
   } catch (err) {
     if (w.data === next) w.data = prev;
     if (!here()) return;
@@ -1613,7 +1670,7 @@ async function addFromAdder(i) {
   if (!r || !w || !base || !base.days[i]) return;
   const where = DAYS[i] + ' ' + adder.meal + (adder.week === 'next' ? ', next week' : '');
   const next = structuredClone(base);
-  if (!addToMeal(next.days[i], adder.meal, { recipeId: r.id, text: titleOf(r) }, { side: isSide(r) })) {
+  if (!addToMeal(next.days[i], adder.meal, { recipeId: r.id, text: titleOf(r) })) {
     closeAdder();
     toast('Already on ' + where);
     return;
@@ -1622,7 +1679,7 @@ async function addFromAdder(i) {
   w.data = next;
   $$('button, input', adderEl).forEach((el) => { el.disabled = true; });
   try {
-    await store.saveWeek(id, next);
+    await saveWeek(id, next);
   } catch (err) {
     if (w.data === next) w.data = prev;
     if (adder.recipeId === r.id) {
@@ -1660,18 +1717,20 @@ if (adderEl) {
   });
 }
 
-/* ---------- drag something on the menu to another day ---------- */
+/* ---------- drag something on the menu to another day, or to the trash ---------- */
 
 let drag = null; /* { weekId, day, meal, item, el } while a menu item is being dragged */
+const trashEl = document.getElementById('trash');
 const elementOf = (node) => (node instanceof Element ? node : node && node.parentElement ? node.parentElement : null);
 
 function clearDrop() {
-  $$('#menu-days .is-drop').forEach((el) => el.classList.remove('is-drop'));
+  $$('#menu-days .is-drop, #trash.is-drop').forEach((el) => el.classList.remove('is-drop'));
 }
 function endDrag() {
   if (!drag) return;
   drag.el.classList.remove('is-dragging');
   drag = null;
+  trashEl.classList.remove('is-on');
   clearDrop();
 }
 /* The day under the pointer, when the dragged item may land there. */
@@ -1681,6 +1740,12 @@ function dropDay(e) {
   if (!drag || !li || li.classList.contains('is-editing')) return null;
   if (route.view !== 'menu' || route.weekId !== drag.weekId || Number(li.dataset.day) === drag.day) return null;
   return li;
+}
+/* The trash, when it is under the pointer. */
+function dropTrash(e) {
+  const from = elementOf(e.target);
+  if (!drag || !from || !from.closest('#trash')) return null;
+  return route.view === 'menu' && route.weekId === drag.weekId ? trashEl : null;
 }
 
 app.addEventListener('dragstart', (e) => {
@@ -1697,29 +1762,41 @@ app.addEventListener('dragstart', (e) => {
   e.dataTransfer.effectAllowed = 'move';
   e.dataTransfer.setData('text/plain', resolveItem(item).title);
   el.addEventListener('dragend', endDrag, { once: true });
-  setTimeout(() => { if (drag && drag.el === el) el.classList.add('is-dragging'); }, 0);
+  /* Once the drag is under way: changing the page sooner can cancel it. */
+  setTimeout(() => {
+    if (!drag || drag.el !== el) return;
+    el.classList.add('is-dragging');
+    trashEl.classList.add('is-on');
+  }, 0);
 });
 
 document.addEventListener('dragover', (e) => {
   if (!drag) return;
-  const li = dropDay(e);
-  if (!li) { clearDrop(); return; }
+  const over = dropTrash(e) || dropDay(e);
+  if (!over) { clearDrop(); return; }
   e.preventDefault();
   e.dataTransfer.dropEffect = 'move';
-  if (!li.classList.contains('is-drop')) { clearDrop(); li.classList.add('is-drop'); }
+  if (!over.classList.contains('is-drop')) { clearDrop(); over.classList.add('is-drop'); }
 });
 
 document.addEventListener('drop', (e) => {
   if (!drag) return;
+  const trash = dropTrash(e);
   const li = dropDay(e);
   const moved = drag;
   endDrag();
-  if (!li) return;
+  if (!trash && !li) return;
   e.preventDefault();
-  const to = Number(li.dataset.day);
   const title = resolveItem(moved.item).title;
+  if (trash) {
+    commitWeek((wk) => { removeFromMeal(wk.days[moved.day], moved.meal, moved.item); }, {
+      instant: () => { renderDays(); toast(title + ' removed from ' + DAYS[moved.day]); },
+    });
+    return;
+  }
+  const to = Number(li.dataset.day);
   commitWeek((wk) => {
-    moveItem(wk.days, { day: moved.day, meal: moved.meal }, { day: to, meal: moved.meal }, moved.item, { side: isSide(byId.get(moved.item.recipeId)) });
+    moveItem(wk.days, { day: moved.day, meal: moved.meal }, { day: to, meal: moved.meal }, moved.item);
   }, {
     instant: () => { renderDays(); announce(title + ' moved to ' + DAYS[to]); },
   });
@@ -1817,17 +1894,25 @@ const actions = {
   'adder-close': () => closeAdder(),
   'adder-day': (btn) => addFromAdder(Number(btn.dataset.day)),
 
-  'edit-side': (btn) => {
-    const id = btn.dataset.id;
-    ui.editSide = null;
-    renderSideList(); /* closes any other side being edited */
-    ui.editSide = id;
-    renderSideList();
-    const input = $('#side-name');
+  'staple-tag': (btn) => {
+    ui.staples = { ...freshStaplesUi(), tag: ui.staples.tag === btn.dataset.tag ? '' : btn.dataset.tag };
+    drawStaples();
+  },
+  'add-staple': (btn) => {
+    ui.staples = { ...freshStaplesUi(), tag: ui.staples.tag, add: btn.dataset.group };
+    drawStaples();
+    const input = $('#staple-new');
+    if (input) input.focus();
+  },
+  'close-staple-add': () => closeStapleAdd(),
+  'edit-staple': (btn) => {
+    ui.staples = { ...freshStaplesUi(), tag: ui.staples.tag, edit: btn.dataset.id, editIn: btn.dataset.group };
+    drawStaples();
+    const input = $('#staple-name');
     if (input) { input.focus(); input.select(); }
   },
-  'cancel-side': () => closeSide(ui.editSide),
-  'delete-side': (btn) => deleteSide(btn.form),
+  'cancel-staple': () => closeStaple(),
+  'delete-staple': (btn) => deleteStaple(btn.form),
 
   'edit-day': (btn) => openDay(Number(btn.dataset.day)),
   'cancel-day': () => closeDay(ui.menu.editDay),
@@ -1890,15 +1975,12 @@ const forms = {
     if (!finePointer()) input.blur();
   },
   recipe: (form) => submitRecipe(form),
-  'side-new': (form) => addSides(form),
-  side: (form) => saveSide(form),
+  'staple-new': (form) => addStaples(form),
+  staple: (form) => saveStaple(form),
   day: (form) => {
     const i = Number(form.dataset.day);
-    const dinner = toItem(form.elements.dinner.value) || { recipeId: null, text: '' };
-    const sides = parseSides(form.elements.sides.value);
-    const breakfast = parseSides(form.elements.breakfast.value);
-    const lunch = parseSides(form.elements.lunch.value);
-    commitWeek((wk) => { wk.days[i] = { dinner, sides, breakfast, lunch }; }, { form, after: () => closeDay(i) });
+    const day = Object.fromEntries(MEALS.map((meal) => [meal, parseItems(form.elements[meal].value)]));
+    commitWeek((wk) => { wk.days[i] = day; }, { form, after: () => closeDay(i) });
   },
   also: (form) => {
     const also = list(form.elements.also.value);
@@ -1986,17 +2068,17 @@ app.addEventListener('input', (e) => {
     typeTimer = setTimeout(renderFindBody, 140);
     return;
   }
-  if (t.id === 'day-dinner') {
-    const hint = $('#day-dinner-hint');
-    if (hint) hint.textContent = dinnerHint(t.value);
-    return;
-  }
+  if (t.hasAttribute('data-meal-field')) { fillTitleList(t.value); return; }
   const form = t.form;
   if (form && form.dataset.form === 'recipe') {
     drafts.set(formKey(), readForm(form));
     if (t.id === 'f-tags') syncTagChips();
     if (t.getAttribute('aria-invalid') === 'true') setFieldError(t.name, '');
   }
+});
+
+app.addEventListener('focusin', (e) => {
+  if (e.target.hasAttribute('data-meal-field')) fillTitleList(e.target.value);
 });
 
 app.addEventListener('change', (e) => {
@@ -2021,7 +2103,8 @@ document.addEventListener('keydown', (e) => {
   const t = e.target instanceof Element ? e.target : null;
   if (!t) return;
   if (t.closest('[data-form="day"]')) closeDay(ui.menu.editDay);
-  else if (t.closest('[data-form="side"]')) closeSide(ui.editSide);
+  else if (t.closest('[data-form="staple"]')) closeStaple();
+  else if (t.closest('[data-form="staple-new"]')) closeStapleAdd();
   else if (t.closest('[data-form="also"]')) actions['cancel-also']();
   else if (t.closest('[data-form="lunch"]')) actions['cancel-lunch']();
   else if (t.closest('#delete-confirm')) actions['delete-no']();

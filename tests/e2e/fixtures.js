@@ -43,7 +43,7 @@ export const ROUTES = [
   { name: 'recipe that does not exist', hash: '#/recipe/no-such-recipe', h1: 'That recipe is not in the box', title: 'Menu Plan' },
   { name: 'edit recipe', hash: '#/recipe/demo-three-bean-chili/edit', h1: 'Edit recipe', title: 'Edit Three bean chili, Menu Plan' },
   { name: 'new recipe', hash: '#/new', h1: 'Add a recipe', title: 'Add a recipe, Menu Plan' },
-  { name: 'sides', hash: '#/sides', h1: 'Sides', title: 'Sides, Menu Plan' },
+  { name: 'staples', hash: '#/staples', h1: 'Staples', title: 'Staples, Menu Plan' },
   { name: 'menu', hash: '#/menu', h1: "This week's menu", title: 'Menu, Menu Plan' },
   { name: 'menu for next week', hash: '#/menu/' + NEXT_WEEK, h1: "Next week's menu", title: 'Menu, week of May 18, Menu Plan' },
   { name: 'menu for last week', hash: '#/menu/' + LAST_WEEK, h1: "Last week's menu", title: 'Menu, week of May 4, Menu Plan' },
@@ -86,6 +86,7 @@ export class App {
     this.main = page.getByRole('main');
     this.mainNav = page.getByRole('navigation', { name: 'Main' });
     this.demoNotice = page.getByText(DEMO_NOTICE);
+    this.trash = page.locator('#trash');
     this.searchBox = page.getByRole('searchbox', { name: 'Search recipes by dish or ingredient' });
     this.status = page.locator('#live');
     this.toast = page.locator('#toast');
@@ -204,19 +205,16 @@ export class App {
     return {
       form,
       dinner: form.getByRole('combobox', { name: name + ' dinner' }),
-      sides: form.getByRole('textbox', { name: 'Sides' }),
-      breakfast: form.getByRole('textbox', { name: 'Breakfast' }),
-      lunch: form.getByRole('textbox', { name: 'Lunch' }),
-      hint: form.locator('#day-dinner-hint'),
+      breakfast: form.getByRole('combobox', { name: 'Breakfast' }),
+      lunch: form.getByRole('combobox', { name: 'Lunch' }),
       save: form.getByRole('button', { name: 'Save', exact: true }),
       cancel: form.getByRole('button', { name: 'Cancel' }),
     };
   }
 
-  async planDay(name, { dinner, sides, breakfast, lunch }) {
+  async planDay(name, { dinner, breakfast, lunch }) {
     const editor = await this.editDay(name);
     if (dinner !== undefined) await editor.dinner.fill(dinner);
-    if (sides !== undefined) await editor.sides.fill(sides);
     if (breakfast !== undefined) await editor.breakfast.fill(breakfast);
     if (lunch !== undefined) await editor.lunch.fill(lunch);
     await editor.save.click();
@@ -236,6 +234,28 @@ export class App {
     const middle = (Math.min(a.y, b.y) + Math.max(a.y + a.height, b.y + b.height)) / 2;
     await this.page.evaluate((by) => window.scrollBy(0, by), middle - this.page.viewportSize().height / 2);
     await source.dragTo(target);
+  }
+
+  /* The trash is only on screen during a drag, so this one is done by hand. */
+  async startDrag(source) {
+    await source.scrollIntoViewIfNeeded();
+    await source.hover();
+    await this.page.mouse.down();
+    const b = await source.boundingBox();
+    await this.page.mouse.move(b.x + b.width / 2 + 12, b.y + b.height / 2 + 4, { steps: 3 });
+  }
+  async dragToTrash(source) {
+    await this.startDrag(source);
+    await expect(this.trash).toBeVisible();
+    const b = await this.trash.boundingBox();
+    /* A hand keeps moving; a single move made while the browser is starting the drag can be lost. */
+    let nudge = 0;
+    await expect(async () => {
+      nudge = (nudge + 1) % 8;
+      await this.page.mouse.move(b.x + b.width / 2 + nudge, b.y + b.height / 2);
+      await expect(this.trash).toHaveClass(/is-drop/, { timeout: 100 });
+    }).toPass();
+    await this.page.mouse.up();
   }
 
   /* ----- adding a recipe to the menu ----- */

@@ -2,12 +2,12 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { MEALS, MEAL_NAMES, isFilled, sameItem, mealItems, addToMeal, removeFromMeal, moveItem } from '../../public/week.js';
+import { MEALS, MEAL_NAMES, isFilled, sameItem, mealItems, addToMeal, removeFromMeal, moveItem, dayFromStored, dayToStored } from '../../public/week.js';
 
 const recipe = (id, text = id) => ({ recipeId: id, text });
 const words = (text) => ({ recipeId: null, text });
 const none = () => ({ recipeId: null, text: '' });
-const emptyDay = () => ({ dinner: none(), sides: [], breakfast: [], lunch: [] });
+const emptyDay = () => ({ dinner: [], breakfast: [], lunch: [] });
 const emptyWeek = () => Array.from({ length: 7 }, emptyDay);
 const names = (day, meal) => mealItems(day, meal).map((x) => x.text);
 
@@ -42,27 +42,11 @@ describe('isFilled and sameItem', () => {
 });
 
 describe('mealItems', () => {
-  test('dinner is the main dish followed by its sides', () => {
-    const day = { ...emptyDay(), dinner: recipe('chili'), sides: [words('Rice'), recipe('bread')] };
-    assert.deepEqual(names(day, 'dinner'), ['chili', 'Rice', 'bread']);
-  });
-
-  test('sides with no main dish are still listed', () => {
-    const day = { ...emptyDay(), sides: [words('Rice')] };
-    assert.deepEqual(names(day, 'dinner'), ['Rice']);
-  });
-
-  test('breakfast and lunch are plain lists, and empty entries are skipped', () => {
-    const day = { ...emptyDay(), breakfast: [recipe('oats'), none(), null], lunch: [words('Soup')] };
+  test('meals are plain lists, and empty entries are skipped', () => {
+    const day = { ...emptyDay(), breakfast: [recipe('oats'), none(), null], lunch: [words('Soup')], dinner: [recipe('chili'), none(), words('Rice')] };
+    assert.deepEqual(names(day, 'dinner'), ['chili', 'Rice']);
     assert.deepEqual(names(day, 'breakfast'), ['oats']);
     assert.deepEqual(names(day, 'lunch'), ['Soup']);
-  });
-
-  test('a day saved before breakfast and lunch existed has none', () => {
-    const old = { dinner: recipe('chili'), sides: [] };
-    assert.deepEqual(mealItems(old, 'breakfast'), []);
-    assert.deepEqual(mealItems(old, 'lunch'), []);
-    assert.deepEqual(names(old, 'dinner'), ['chili']);
   });
 
   test('an unknown meal or a missing day has nothing', () => {
@@ -72,40 +56,26 @@ describe('mealItems', () => {
 });
 
 describe('addToMeal', () => {
-  test('the first thing added to dinner is the main dish, later ones are sides', () => {
-    const day = emptyDay();
-    assert.equal(addToMeal(day, 'dinner', recipe('chili')), true);
-    assert.equal(addToMeal(day, 'dinner', recipe('bread')), true);
-    assert.equal(addToMeal(day, 'dinner', words('Rice')), true);
-    assert.deepEqual(day.dinner, recipe('chili'));
-    assert.deepEqual(day.sides, [recipe('bread'), words('Rice')]);
-  });
-
-  test('with sides but no main dish, the new item becomes the main dish', () => {
-    const day = { ...emptyDay(), sides: [words('Rice')] };
-    addToMeal(day, 'dinner', recipe('chili'));
-    assert.deepEqual(day.dinner, recipe('chili'));
-    assert.deepEqual(day.sides, [words('Rice')]);
-  });
-
-  test('breakfast and lunch collect what is added, in order', () => {
+  test('every meal collects what is added, in order', () => {
     const day = emptyDay();
     addToMeal(day, 'breakfast', recipe('oats'));
     addToMeal(day, 'breakfast', words('Toast'));
     addToMeal(day, 'lunch', recipe('soup'));
     assert.deepEqual(names(day, 'breakfast'), ['oats', 'Toast']);
     assert.deepEqual(names(day, 'lunch'), ['soup']);
-    assert.deepEqual(names(day, 'dinner'), []);
+    addToMeal(day, 'dinner', words('Pears'));
+    addToMeal(day, 'dinner', recipe('chili'));
+    assert.deepEqual(names(day, 'dinner'), ['Pears', 'chili']);
   });
 
   test('works on a day saved before breakfast and lunch existed', () => {
-    const old = { dinner: none(), sides: [] };
+    const old = { dinner: [] };
     assert.equal(addToMeal(old, 'lunch', recipe('soup')), true);
     assert.deepEqual(old.lunch, [recipe('soup')]);
   });
 
   test('something already in the meal is not added twice', () => {
-    const day = { ...emptyDay(), dinner: recipe('chili'), sides: [words('Rice')] };
+    const day = { ...emptyDay(), dinner: [recipe('chili'), words('Rice')] };
     assert.equal(addToMeal(day, 'dinner', recipe('chili', 'another name')), false);
     assert.equal(addToMeal(day, 'dinner', words('rice')), false);
     assert.deepEqual(names(day, 'dinner'), ['chili', 'Rice']);
@@ -122,7 +92,7 @@ describe('addToMeal', () => {
     const item = recipe('chili');
     addToMeal(day, 'dinner', item);
     item.text = 'changed';
-    assert.equal(day.dinner.text, 'chili');
+    assert.equal(day.dinner[0].text, 'chili');
   });
 
   test('refuses empty items and unknown meals, changing nothing', () => {
@@ -135,24 +105,14 @@ describe('addToMeal', () => {
 });
 
 describe('removeFromMeal', () => {
-  test('taking out a side leaves the main dish and the other sides', () => {
-    const day = { ...emptyDay(), dinner: recipe('chili'), sides: [words('Rice'), recipe('bread')] };
+  test('taking out one thing leaves the others as they were', () => {
+    const day = { ...emptyDay(), dinner: [recipe('chili'), words('Rice'), recipe('bread')] };
     assert.deepEqual(removeFromMeal(day, 'dinner', words('rice')), words('Rice'));
     assert.deepEqual(names(day, 'dinner'), ['chili', 'bread']);
-  });
-
-  test('when the main dish goes, the first side becomes the main dish', () => {
-    const day = { ...emptyDay(), dinner: recipe('chili'), sides: [recipe('bread'), words('Rice')] };
     removeFromMeal(day, 'dinner', recipe('chili'));
-    assert.deepEqual(day.dinner, recipe('bread'));
-    assert.deepEqual(day.sides, [words('Rice')]);
-  });
-
-  test('taking the only dinner leaves an empty dinner', () => {
-    const day = { ...emptyDay(), dinner: recipe('chili') };
-    removeFromMeal(day, 'dinner', recipe('chili'));
-    assert.deepEqual(day.dinner, none());
-    assert.deepEqual(day.sides, []);
+    assert.deepEqual(names(day, 'dinner'), ['bread']);
+    removeFromMeal(day, 'dinner', recipe('bread'));
+    assert.deepEqual(day.dinner, []);
   });
 
   test('takes from breakfast and lunch', () => {
@@ -162,7 +122,7 @@ describe('removeFromMeal', () => {
   });
 
   test('returns null and changes nothing when the item is not there', () => {
-    const day = { ...emptyDay(), dinner: recipe('chili') };
+    const day = { ...emptyDay(), dinner: [recipe('chili')] };
     assert.equal(removeFromMeal(day, 'dinner', recipe('soup')), null);
     assert.equal(removeFromMeal(day, 'lunch', recipe('chili')), null);
     assert.equal(removeFromMeal(day, 'snack', recipe('chili')), null);
@@ -173,47 +133,15 @@ describe('removeFromMeal', () => {
 describe('moveItem', () => {
   const dinnerOn = (day) => ({ day, meal: 'dinner' });
 
-  test('a main dish moved to an empty day takes its sides along', () => {
+  test('one thing moves alone, and joins what is already there', () => {
     const days = emptyWeek();
-    days[1] = { ...emptyDay(), dinner: recipe('tacos'), sides: [words('Rice')] };
+    days[1].dinner = [recipe('tacos'), words('Rice')];
+    days[4].dinner = [words('Pizza out')];
+    days[4].lunch = [words('Soup')];
     assert.equal(moveItem(days, dinnerOn(1), dinnerOn(4), recipe('tacos')), true);
-    assert.deepEqual(names(days[1], 'dinner'), []);
-    assert.deepEqual(days[4].dinner, recipe('tacos'));
-    assert.deepEqual(days[4].sides, [words('Rice')]);
-  });
-
-  test('a main dish moved onto a planned day swaps the two dinners, sides and all', () => {
-    const days = emptyWeek();
-    days[1] = { ...emptyDay(), dinner: recipe('tacos'), sides: [words('Rice')] };
-    days[4] = { ...emptyDay(), dinner: words('Pizza out'), sides: [words('Salad')] };
-    moveItem(days, dinnerOn(1), dinnerOn(4), recipe('tacos'));
-    assert.deepEqual(names(days[1], 'dinner'), ['Pizza out', 'Salad']);
-    assert.deepEqual(names(days[4], 'dinner'), ['tacos', 'Rice']);
-  });
-
-  test('a swap leaves breakfast and lunch where they were', () => {
-    const days = emptyWeek();
-    days[1] = { ...emptyDay(), dinner: recipe('tacos'), breakfast: [recipe('oats')] };
-    days[4] = { ...emptyDay(), dinner: words('Pizza out'), lunch: [words('Soup')] };
-    moveItem(days, dinnerOn(1), dinnerOn(4), recipe('tacos'));
-    assert.deepEqual(names(days[1], 'breakfast'), ['oats']);
+    assert.deepEqual(names(days[1], 'dinner'), ['Rice']);
+    assert.deepEqual(names(days[4], 'dinner'), ['Pizza out', 'tacos']);
     assert.deepEqual(names(days[4], 'lunch'), ['Soup']);
-  });
-
-  test('a side moves alone and joins the other dinner as a side', () => {
-    const days = emptyWeek();
-    days[2] = { ...emptyDay(), dinner: recipe('chili'), sides: [recipe('bread')] };
-    days[0] = { ...emptyDay(), dinner: recipe('stir-fry') };
-    moveItem(days, dinnerOn(2), dinnerOn(0), recipe('bread'));
-    assert.deepEqual(names(days[2], 'dinner'), ['chili']);
-    assert.deepEqual(names(days[0], 'dinner'), ['stir-fry', 'bread']);
-  });
-
-  test('a side moved to a day with no dinner becomes its main dish', () => {
-    const days = emptyWeek();
-    days[2] = { ...emptyDay(), dinner: recipe('chili'), sides: [recipe('bread')] };
-    moveItem(days, dinnerOn(2), dinnerOn(5), recipe('bread'));
-    assert.deepEqual(days[5].dinner, recipe('bread'));
   });
 
   test('breakfast and lunch items move alone and keep their meal', () => {
@@ -230,7 +158,7 @@ describe('moveItem', () => {
     const days = emptyWeek();
     days[0].lunch = [recipe('soup')];
     assert.equal(moveItem(days, { day: 0, meal: 'lunch' }, { day: 0, meal: 'dinner' }, recipe('soup')), true);
-    assert.deepEqual(days[0].dinner, recipe('soup'));
+    assert.deepEqual(days[0].dinner, [recipe('soup')]);
     assert.deepEqual(days[0].lunch, []);
     moveItem(days, { day: 0, meal: 'dinner' }, { day: 3, meal: 'breakfast' }, recipe('soup'));
     assert.deepEqual(names(days[3], 'breakfast'), ['soup']);
@@ -248,7 +176,7 @@ describe('moveItem', () => {
 
   test('nothing changes when the move goes nowhere or the item is gone', () => {
     const days = emptyWeek();
-    days[1] = { ...emptyDay(), dinner: recipe('tacos'), sides: [words('Rice')] };
+    days[1] = { ...emptyDay(), dinner: [recipe('tacos'), words('Rice')] };
     const before = structuredClone(days);
     assert.equal(moveItem(days, dinnerOn(1), dinnerOn(1), recipe('tacos')), false);
     assert.equal(moveItem(days, dinnerOn(1), dinnerOn(4), recipe('soup')), false);
@@ -275,23 +203,21 @@ describe('moveItem', () => {
   });
 });
 
-describe('things that are only ever sides', () => {
-  const pears = recipe('pears');
-
-  test('one added to an empty dinner leaves room for the main dish', () => {
-    const day = emptyDay();
-    assert.equal(addToMeal(day, 'dinner', pears, { side: true }), true);
-    assert.equal(day.dinner.recipeId, null);
-    addToMeal(day, 'dinner', recipe('tacos'));
-    assert.equal(day.dinner.recipeId, 'tacos');
-    assert.deepEqual(day.sides.map((x) => x.recipeId), ['pears']);
+describe('how a day is stored', () => {
+  test('the first dinner item goes in dinner and the rest in sides, and comes back the same', () => {
+    const day = { dinner: [words('Pears'), recipe('chili'), words('Rice')], breakfast: [recipe('oats')], lunch: [] };
+    const stored = dayToStored(day);
+    assert.deepEqual(stored, { dinner: words('Pears'), sides: [recipe('chili'), words('Rice')], breakfast: [recipe('oats')], lunch: [] });
+    assert.deepEqual(dayFromStored(stored), day);
   });
 
-  test('one moved to an empty dinner is still a side', () => {
-    const days = emptyWeek();
-    days[0] = { ...emptyDay(), dinner: recipe('tacos'), sides: [pears] };
-    assert.equal(moveItem(days, { day: 0, meal: 'dinner' }, { day: 1, meal: 'dinner' }, pears, { side: true }), true);
-    assert.equal(days[1].dinner.recipeId, null);
-    assert.deepEqual(days[1].sides.map((x) => x.recipeId), ['pears']);
+  test('an empty day keeps the stored shape', () => {
+    assert.deepEqual(dayToStored(emptyDay()), { dinner: none(), sides: [], breakfast: [], lunch: [] });
+  });
+
+  test('a day saved before breakfast and lunch existed, or with no dinner but sides, still reads', () => {
+    assert.deepEqual(dayFromStored({ dinner: recipe('chili'), sides: [] }), { dinner: [recipe('chili')], breakfast: [], lunch: [] });
+    assert.deepEqual(names(dayFromStored({ dinner: none(), sides: [words('Rice')] }), 'dinner'), ['Rice']);
+    for (const bad of [null, undefined, 'x', {}]) assert.deepEqual(names(dayFromStored(bad), 'dinner'), []);
   });
 });

@@ -73,7 +73,7 @@ test.describe('home page', () => {
     await expect(rows).toHaveCount(3);
     await expect(rows.nth(0)).toContainText('Tonight');
     await expect(rows.nth(0)).toContainText('Wednesday, May 13: Three bean chili');
-    await expect(rows.nth(0)).toContainText('with Jalape\u00f1o cornbread');
+    await expect(rows.nth(0)).toContainText('Jalape\u00f1o cornbread');
     await expect(rows.nth(1)).toContainText('Thursday, May 14: Creamy mushroom pasta');
     await expect(rows.nth(1)).not.toContainText('Tonight');
     await expect(rows.nth(2)).toContainText('Friday, May 15: Pizza out');
