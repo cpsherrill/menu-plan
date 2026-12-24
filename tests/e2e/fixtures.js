@@ -66,6 +66,7 @@ export class App {
     this.also = page.getByRole('region', { name: 'Also this week' });
     this.lunch = page.locator('#menu-lunch');
     this.lunchBox = page.locator('.lunchbox');
+    this.adder = page.getByRole('dialog', { name: 'Add to the menu' });
   }
 
   /* Loads the app in demo mode at a route and waits until it has rendered. */
@@ -173,18 +174,58 @@ export class App {
       form,
       dinner: form.getByRole('combobox', { name: name + ' dinner' }),
       sides: form.getByRole('textbox', { name: 'Sides' }),
+      breakfast: form.getByRole('textbox', { name: 'Breakfast' }),
+      lunch: form.getByRole('textbox', { name: 'Lunch' }),
       hint: form.locator('#day-dinner-hint'),
       save: form.getByRole('button', { name: 'Save', exact: true }),
       cancel: form.getByRole('button', { name: 'Cancel' }),
     };
   }
 
-  async planDay(name, { dinner, sides }) {
+  async planDay(name, { dinner, sides, breakfast, lunch }) {
     const editor = await this.editDay(name);
     if (dinner !== undefined) await editor.dinner.fill(dinner);
     if (sides !== undefined) await editor.sides.fill(sides);
+    if (breakfast !== undefined) await editor.breakfast.fill(breakfast);
+    if (lunch !== undefined) await editor.lunch.fill(lunch);
     await editor.save.click();
     await expect(editor.form).toHaveCount(0);
+  }
+
+  /* Something planned on a day, as the thing a person drags. */
+  menuItem(day, title) {
+    return this.day(day).locator('.mi').filter({ hasText: new RegExp('^' + title + '$') });
+  }
+
+  /* Drags one thing onto another. A real drag scrolls the page as it nears an edge;
+     the test browser does not, so both ends are brought on screen first. */
+  async drag(source, target) {
+    const a = await source.boundingBox();
+    const b = await target.boundingBox();
+    const middle = (Math.min(a.y, b.y) + Math.max(a.y + a.height, b.y + b.height)) / 2;
+    await this.page.evaluate((by) => window.scrollBy(0, by), middle - this.page.viewportSize().height / 2);
+    await source.dragTo(target);
+  }
+
+  /* ----- adding a recipe to the menu ----- */
+
+  /* The plus on a recipe card. */
+  addButton(title) {
+    return this.page.getByRole('button', { name: 'Add ' + title + ' to the menu', exact: true });
+  }
+
+  /* A day in the picker. Its name is the day, the date, and what is already planned. */
+  adderDay(name) {
+    return this.adder.getByRole('button', { name: new RegExp('^' + name + ', ') });
+  }
+
+  async addToMenu(title, day, { meal, week } = {}) {
+    await this.addButton(title).click();
+    await expect(this.adder).toBeVisible();
+    if (week) await this.adder.getByRole('radio', { name: week, exact: true }).check();
+    if (meal) await this.adder.getByRole('radio', { name: meal, exact: true }).check();
+    await this.adderDay(day).click();
+    await expect(this.adder).toBeHidden();
   }
 
   /* ----- lunches ----- */

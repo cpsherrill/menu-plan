@@ -34,24 +34,36 @@ test.describe('home page', () => {
     await expect(tags.getByRole('button')).toHaveCount(0);
   });
 
-  test('folds a long tag list away behind a button', async ({ app, page }) => {
+  test('folds a very long tag list away behind a button', async ({ app, page }) => {
     await app.open('#/');
-    await app.addRecipe({ title: 'Tagged thirteen', tags: 'Thirteenth' });
+    /* The 12 sample tags all show. Twenty-one more make 33, which is past the limit. */
+    const extra = Array.from({ length: 21 }, (_, i) => 'Extra' + String(i + 1).padStart(2, '0'));
+    await app.addRecipe({ title: 'Tagged a lot', tags: extra.join(', ') });
     await app.go('#/');
     const tags = page.getByRole('region', { name: 'Browse by tag' });
-    await expect(tags.getByRole('link')).toHaveCount(10);
+    await expect(tags.getByRole('link')).toHaveCount(30);
     const more = tags.getByRole('button', { name: '3 more tags' });
     await expect(more).toHaveAttribute('aria-expanded', 'false');
 
     await more.click();
-    await expect(tags.getByRole('link')).toHaveCount(13);
-    await expect(app.tagLink('Thirteenth')).toHaveText('Thirteenth, 1 recipe');
+    await expect(tags.getByRole('link')).toHaveCount(33);
+    await expect(app.tagLink('Extra21')).toHaveText('Extra21, 1 recipe');
     const fewer = tags.getByRole('button', { name: 'Fewer tags' });
     await expect(fewer).toHaveAttribute('aria-expanded', 'true');
     await expect(fewer).toBeFocused();
 
     await fewer.click();
-    await expect(tags.getByRole('link')).toHaveCount(10);
+    await expect(tags.getByRole('link')).toHaveCount(30);
+  });
+
+  test('shows every tag when there are a couple of dozen', async ({ app, page }) => {
+    await app.open('#/');
+    const extra = Array.from({ length: 12 }, (_, i) => 'Extra' + String(i + 1).padStart(2, '0'));
+    await app.addRecipe({ title: 'Tagged a dozen', tags: extra.join(', ') });
+    await app.go('#/');
+    const tags = page.getByRole('region', { name: 'Browse by tag' });
+    await expect(tags.getByRole('link')).toHaveCount(24);
+    await expect(tags.getByRole('button')).toHaveCount(0);
   });
 
   test("shows tonight's dinner and the next two, linked to their recipes", async ({ app, page }) => {

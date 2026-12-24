@@ -68,7 +68,7 @@ check('the site answers 200 with the Menu Plan page', async () => {
   expect(/<meta[^>]+name="robots"[^>]+noindex/i.test(html), 'the page does not ask search engines to stay away');
 });
 
-for (const [file, type] of [['app.js', /javascript/i], ['search.js', /javascript/i], ['store.js', /javascript/i], ['demo-data.js', /javascript/i], ['styles.css', /text\/css/i]]) {
+for (const [file, type] of [['app.js', /javascript/i], ['search.js', /javascript/i], ['store.js', /javascript/i], ['week.js', /javascript/i], ['demo-data.js', /javascript/i], ['styles.css', /text\/css/i]]) {
   check(`${file} loads`, async () => {
     const res = await get(new URL(file, base));
     expect(res.status === 200, `expected 200, got ${res.status}`);

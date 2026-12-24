@@ -6,6 +6,7 @@ import {
   search, highlight, tagCounts, recipeTags, isHeading, headingText, normalize, byTitle,
   escapeHtml as esc,
 } from './search.js';
+import { MEALS, MEAL_NAMES, isFilled, mealItems, addToMeal, moveItem } from './week.js';
 
 const app = document.getElementById('app');
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -14,7 +15,8 @@ const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const DEFAULT_GROUPS = ['Carb', 'Protein', 'Vegetable', 'Fruit'];
 const GROUP_ICON = { carb: 'bread', protein: 'egg', vegetable: 'carrot', fruit: 'apple' };
-const TAG_LIMIT = 10;
+/* The home page shows every tag until there are more than this many (plus two). */
+const TAG_LIMIT = 30;
 const SAVE_FAILED = 'Could not save that. Check your connection and try again.';
 const fmtLong = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric' });
 
@@ -55,6 +57,7 @@ const PATHS = {
   chevron: '<path d="M9.5 6l6 6-6 6"/>',
   back: '<path d="M14.5 6l-6 6 6 6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
   pencil: '<path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19 4 20z"/><path d="M13.5 7l3.5 3.5"/>',
   people: '<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19c.4-3 2.6-5 5.5-5s5.1 2 5.5 5"/><path d="M15.5 5.8a3 3 0 0 1 0 5.4M17.5 14.4c1.7.8 2.8 2.4 3 4.6"/>',
   screen: '<circle cx="12" cy="12" r="3.5"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6L18 18M6 18l1.4-1.4M16.6 7.4L18 6"/>',
@@ -203,6 +206,8 @@ function handleRoute() {
   currentHash = location.hash;
   route = parseRoute();
   closeAccount();
+  closeAdder();
+  endDrag();
   if (prev.view === 'recipe' && (route.view !== 'recipe' || route.id !== prev.id)) setWake(false);
   if (auth.status !== 'signedIn') return;
 
@@ -265,6 +270,8 @@ function stopData() {
   byId = new Map();
   byNormTitle = new Map();
   drafts.clear();
+  closeAdder();
+  endDrag();
   setWake(false);
 }
 
@@ -281,6 +288,7 @@ function onRecipes(items) {
     if (key && !byNormTitle.has(key)) byNormTitle.set(key, r);
   }
   if (auth.status !== 'signedIn') return;
+  if (adder.recipeId) renderAdder();
   if (route.view === 'find') {
     const lede = $('#find-lede');
     if (lede) lede.textContent = ledeText();
@@ -314,7 +322,9 @@ function normWeek(data) {
     const x = Array.isArray(d.days) && d.days[i] && typeof d.days[i] === 'object' ? d.days[i] : {};
     return {
       dinner: normItem(x.dinner),
-      sides: (Array.isArray(x.sides) ? x.sides : []).map(normItem).filter((s) => s.text || s.recipeId),
+      sides: (Array.isArray(x.sides) ? x.sides : []).map(normItem).filter(isFilled),
+      breakfast: (Array.isArray(x.breakfast) ? x.breakfast : []).map(normItem).filter(isFilled),
+      lunch: (Array.isArray(x.lunch) ? x.lunch : []).map(normItem).filter(isFilled),
     };
   });
   const lunch = d.lunch && typeof d.lunch === 'object' ? d.lunch : {};
@@ -363,6 +373,7 @@ function weekState(id) {
 }
 function onWeek(id) {
   if (auth.status !== 'signedIn') return;
+  if (adder.recipeId && id === adderWeekId()) renderAdder();
   if (route.view === 'menu' && route.weekId === id) {
     if ($('#menu-days')) renderMenuSections(); else keepFocus(app, renderMenu);
   } else if (route.view === 'find' && route.mode === 'home' && id === weekIdOf() && !ui.typed.trim()) {
@@ -595,7 +606,7 @@ function card(r, lines, q) {
   const tags = recipeTags(r).filter((t) => t.toLowerCase() !== 'quick');
   let h = '<li class="card"><article>' +
     '<div class="card-top"><h3><a class="card-link" href="' + recipeHref(r.id) + '">' + esc(titleOf(r)) + '</a></h3>' +
-    (r.quick === true ? quickBadge() : '') + '</div>';
+    '<div class="card-side">' + (r.quick === true ? quickBadge() : '') + addButton(r, true) + '</div></div>';
   if (time || tags.length) {
     h += '<p class="meta">' + (time ? timeHtml(time) : '') + (tags.length ? '<span>' + esc(tags.join(' \u00b7 ')) + '</span>' : '') + '</p>';
   }
@@ -607,6 +618,14 @@ function card(r, lines, q) {
   const src = sourceParts(r).label;
   if (src) h += '<p class="source"><span class="label">Source</span>' + esc(src) + '</p>';
   return h + '</article></li>';
+}
+
+/* The plus that opens the day and meal picker for one recipe. */
+function addButton(r, small) {
+  const attrs = ' data-action="add-to-menu" data-id="' + esc(r.id) + '" data-fk="add-' + esc(r.id) + '" aria-haspopup="dialog"';
+  return small
+    ? '<button type="button" class="icon-btn icon-btn-line add-btn"' + attrs + ' title="Add to the menu" aria-label="Add ' + esc(titleOf(r)) + ' to the menu">' + ico('plus', 20, 2.2) + '</button>'
+    : '<button type="button" class="btn btn-sm"' + attrs + '>' + ico('plus', 18, 2.4) + 'Add to menu</button>';
 }
 
 function section(title, n, quiet, body) {
@@ -718,7 +737,8 @@ function renderRecipe() {
     h += '<ul class="chips recipe-tags" aria-label="Tags">' + tags.map((t) =>
       '<li><a class="chip" href="' + searchHref(t) + '">' + esc(t) + '</a></li>').join('') + '</ul>';
   }
-  h += '<div class="recipe-actions"><a class="btn btn-ghost btn-sm" href="' + editHref + '" data-fk="edit">' + ico('pencil', 18) + 'Edit</a>';
+  h += '<div class="recipe-actions">' + addButton(r, false) +
+    '<a class="btn btn-ghost btn-sm" href="' + editHref + '" data-fk="edit">' + ico('pencil', 18) + 'Edit</a>';
   if ('wakeLock' in navigator) {
     h += '<button type="button" class="btn btn-ghost btn-sm" data-action="wake" data-fk="wake" aria-pressed="' + wake.on + '">' +
       ico('screen', 18) + 'Keep screen on</button>';
@@ -988,21 +1008,38 @@ async function deleteRecipe(btn) {
 
 /* ---------- menu ---------- */
 
-function dayInner(day, i, weekId, withMeta) {
+/* One thing on the menu. On the menu page it can be dragged to another day. */
+function menuItem(x, meal, canDrag) {
+  return canDrag
+    ? '<span class="mi" draggable="true" data-meal="' + meal + '" data-at="' + x.at + '" title="Drag to another day">' + itemHtml(x) + '</span>'
+    : itemHtml(x);
+}
+/* `full` is the menu page: every meal, times, and items that can be dragged.
+   Without it this is the short dinner row on the home page. */
+function dayInner(day, i, weekId, full) {
   const date = parseDay(shiftDay(weekId, i));
-  const din = resolveItem(day.dinner);
-  const sides = day.sides.map(resolveItem).filter((x) => x.title);
+  const resolved = (meal) => mealItems(day, meal).map((x, at) => ({ ...resolveItem(x), at }));
+  const dinner = resolved('dinner');
+  const main = isFilled(day.dinner) ? dinner[0] : null;
+  const din = main && main.title ? main : null;
+  const sides = dinner.slice(main ? 1 : 0).filter((x) => x.title);
+  const others = full
+    ? ['breakfast', 'lunch'].map((meal) => ({ meal, items: resolved(meal).filter((x) => x.title) })).filter((m) => m.items.length)
+    : [];
   const label = '<span class="vh">' + DAYS[i] + ', ' + fmtLong.format(date) + ': </span>';
   let h = '<div class="tile"><span class="dow">' + DAYS[i].slice(0, 3) + '</span><span class="num">' + date.getDate() + '</span></div><div class="day-body">';
   if (weekId === weekIdOf() && i === (new Date().getDay() + 6) % 7) h += '<p class="tonight">Tonight</p>';
-  h += din.title
-    ? '<p class="dish">' + label + itemHtml(din) + '</p>'
-    : '<p class="dish is-empty">' + label + 'Nothing planned</p>';
-  if (sides.length) h += '<p class="sides">with ' + sides.map(itemHtml).join(', ') + '</p>';
-  if (withMeta && din.recipe) {
+  h += din
+    ? '<p class="dish">' + label + menuItem(din, 'dinner', full) + '</p>'
+    : '<p class="dish is-empty">' + label + (others.length ? 'No dinner planned' : 'Nothing planned') + '</p>';
+  if (sides.length) h += '<p class="sides">with ' + sides.map((x) => menuItem(x, 'dinner', full)).join(', ') + '</p>';
+  if (full && din && din.recipe) {
     const time = timeLabel(din.recipe.minutes);
     const meta = (time ? timeHtml(time, 15) : '') + (din.recipe.quick === true ? quickBadge() : '');
     if (meta) h += '<p class="day-meta">' + meta + '</p>';
+  }
+  for (const m of others) {
+    h += '<p class="meal"><span class="label">' + MEAL_NAMES[m.meal] + '</span>' + m.items.map((x) => menuItem(x, m.meal, full)).join(', ') + '</p>';
   }
   return h + '</div>';
 }
@@ -1061,7 +1098,11 @@ function renderDays() {
     }
     const date = parseDay(shiftDay(route.weekId, i));
     const dinner = resolveItem(day.dinner).title;
-    const sides = day.sides.map((s) => resolveItem(s).title).filter(Boolean).join(', ');
+    const names = (items) => items.map((s) => resolveItem(s).title).filter(Boolean).join(', ');
+    const sides = names(day.sides);
+    const extra = (meal) => '<div class="field"><label for="day-' + meal + '">' + MEAL_NAMES[meal] + '</label>' +
+      '<input class="input" id="day-' + meal + '" name="' + meal + '" type="text" value="' + esc(names(day[meal])) + '" autocomplete="off" aria-describedby="day-' + meal + '-hint">' +
+      '<p class="hint" id="day-' + meal + '-hint">Separate with commas.</p></div>';
     return '<li class="day is-editing" data-day="' + i + '">' +
       '<div class="tile"><span class="dow">' + DAYS[i].slice(0, 3) + '</span><span class="num">' + date.getDate() + '</span></div>' +
       '<form class="day-form" data-form="day" data-day="' + i + '" novalidate>' +
@@ -1071,6 +1112,7 @@ function renderDays() {
       '<div class="field"><label for="day-sides">Sides</label>' +
       '<input class="input" id="day-sides" name="sides" type="text" value="' + esc(sides) + '" autocomplete="off" aria-describedby="day-sides-hint">' +
       '<p class="hint" id="day-sides-hint">Separate sides with commas.</p></div>' +
+      extra('breakfast') + extra('lunch') +
       '<p class="form-error" data-error role="alert" hidden></p>' +
       '<div class="form-actions"><button type="submit" class="btn btn-sm">Save</button>' +
       '<button type="button" class="btn btn-ghost btn-sm" data-action="cancel-day">Cancel</button></div>' +
@@ -1208,6 +1250,212 @@ function closeDay(i) {
   focusKey('day-' + i);
 }
 
+/* ---------- add to menu: pick a day and a meal for one recipe ---------- */
+
+const adderEl = document.getElementById('adder');
+const adder = { recipeId: null, week: 'this', meal: 'dinner', fk: null, anchor: null, focusDay: false };
+const adderWeekId = () => (adder.week === 'next' ? shiftDay(weekIdOf(), 7) : weekIdOf());
+
+function openAdder(btn) {
+  const r = byId.get(btn.dataset.id);
+  if (!r || !adderEl || typeof adderEl.showModal !== 'function' || adderEl.open) return;
+  adder.recipeId = r.id;
+  adder.meal = 'dinner';
+  adder.fk = btn.getAttribute('data-fk');
+  adder.anchor = btn.getBoundingClientRect();
+  adder.focusDay = true;
+  renderAdder();
+  adderEl.showModal();
+  settleAdder();
+}
+
+function closeAdder() {
+  if (adderEl && adderEl.open) adderEl.close();
+}
+
+/* A sheet from the bottom on a phone. On a wider screen, a panel next to the button. */
+function placeAdder() {
+  adderEl.style.top = '';
+  adderEl.style.left = '';
+  const wide = !!window.matchMedia && matchMedia('(min-width: 720px)').matches;
+  adderEl.classList.toggle('is-anchored', wide);
+  if (!wide || !adder.anchor) return;
+  const edge = 12;
+  const b = adder.anchor;
+  const w = adderEl.offsetWidth;
+  const h = adderEl.offsetHeight;
+  let left = b.left + w <= window.innerWidth - edge ? b.left : b.right - w;
+  left = Math.max(edge, Math.min(left, window.innerWidth - w - edge));
+  let top = b.bottom + 8;
+  if (top + h > window.innerHeight - edge) top = Math.max(edge, Math.min(b.top - 8 - h, window.innerHeight - h - edge));
+  if (top < edge) top = edge;
+  adderEl.style.left = Math.round(left) + 'px';
+  adderEl.style.top = Math.round(top) + 'px';
+}
+
+/* Once the panel is showing: put it by its button, and start on today (or Monday). */
+function settleAdder() {
+  if (!adderEl.open) return;
+  placeAdder();
+  if (!adder.focusDay) return;
+  const today = (new Date().getDay() + 6) % 7;
+  if (focusKey('adder-day-' + (adder.week === 'this' ? today : 0), adderEl)) adder.focusDay = false;
+}
+
+function renderAdder() {
+  const r = byId.get(adder.recipeId);
+  if (!r) { closeAdder(); return; }
+  const id = adderWeekId();
+  const wk = weekState(id);
+  const today = (new Date().getDay() + 6) % 7;
+  const seg = (name, legend, options, value) => '<fieldset class="seg"><legend class="vh">' + legend + '</legend>' +
+    options.map(([v, text]) => '<label><input type="radio" name="' + name + '" value="' + v + '" data-fk="' + name + '-' + v + '"' +
+      (v === value ? ' checked' : '') + '><span class="seg-face">' + text + '</span></label>').join('') + '</fieldset>';
+  let h = '<div class="adder-in">' +
+    '<div class="adder-head"><div><h2 id="adder-title">Add to the menu</h2><p class="adder-what">' + esc(titleOf(r)) + '</p></div>' +
+    '<button type="button" class="icon-btn" data-action="adder-close" data-fk="adder-close" aria-label="Close">' + ico('close', 20, 2.2) + '</button></div>' +
+    seg('adder-week', 'Week', [['this', 'This week'], ['next', 'Next week']], adder.week) +
+    seg('adder-meal', 'Meal', MEALS.map((m) => [m, MEAL_NAMES[m]]), adder.meal);
+  if (!wk) {
+    h += '<p class="quiet adder-wait">Loading the menu</p>';
+  } else {
+    h += '<ul class="adder-days" aria-label="Day">' + wk.days.map((day, i) => {
+      const date = parseDay(shiftDay(id, i));
+      const isToday = adder.week === 'this' && i === today;
+      const have = mealItems(day, adder.meal).map((x) => resolveItem(x).title).filter(Boolean);
+      return '<li><button type="button" class="adder-day' + (isToday ? ' is-today' : '') + '" data-action="adder-day" data-day="' + i + '" data-fk="adder-day-' + i + '">' +
+        '<span class="tile" aria-hidden="true"><span class="dow">' + DAYS[i].slice(0, 3) + '</span><span class="num">' + date.getDate() + '</span></span>' +
+        '<span class="adder-have"><span class="vh">' + DAYS[i] + ', ' + fmtLong.format(date) + (isToday ? ', today' : '') + ': </span>' +
+        (have.length ? esc(have.join(', ')) : '<span class="quiet">Nothing yet</span>') + '</span>' +
+        '<span class="adder-plus">' + ico('plus', 18, 2.4) + '</span></button></li>';
+    }).join('') + '</ul>';
+  }
+  h += '<p class="form-error" id="adder-error" role="alert" hidden></p></div>';
+  keepFocus(adderEl, () => { adderEl.innerHTML = h; });
+  settleAdder();
+}
+
+async function addFromAdder(i) {
+  const r = byId.get(adder.recipeId);
+  const id = adderWeekId();
+  const w = weeks.get(id);
+  const base = weekState(id);
+  if (!r || !w || !base || !base.days[i]) return;
+  const where = DAYS[i] + ' ' + adder.meal + (adder.week === 'next' ? ', next week' : '');
+  const next = structuredClone(base);
+  if (!addToMeal(next.days[i], adder.meal, { recipeId: r.id, text: titleOf(r) })) {
+    closeAdder();
+    toast('Already on ' + where);
+    return;
+  }
+  const prev = w.data;
+  w.data = next;
+  $$('button, input', adderEl).forEach((el) => { el.disabled = true; });
+  try {
+    await store.saveWeek(id, next);
+  } catch (err) {
+    if (w.data === next) w.data = prev;
+    if (adder.recipeId === r.id) {
+      renderAdder();
+      showError($('#adder-error'), SAVE_FAILED);
+    }
+    return;
+  }
+  closeAdder();
+  if (auth.status !== 'signedIn') return;
+  onWeek(id);
+  toast('Added to ' + where);
+}
+
+if (adderEl) {
+  adderEl.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.name === 'adder-week') adder.week = t.value === 'next' ? 'next' : 'this';
+    else if (t.name === 'adder-meal' && MEALS.includes(t.value)) adder.meal = t.value;
+    else return;
+    renderAdder();
+  });
+  /* A click on the dimmed page around the panel closes it. */
+  adderEl.addEventListener('click', (e) => { if (e.target === adderEl) closeAdder(); });
+  adderEl.addEventListener('close', () => {
+    if (adderEl.open) return; /* opened again for another recipe before this ran */
+    const fk = adder.fk;
+    adder.recipeId = null;
+    adder.fk = null;
+    adder.anchor = null;
+    adder.focusDay = false;
+    adderEl.innerHTML = '';
+    const active = document.activeElement;
+    if (fk && !(active && active.getAttribute('data-fk') === fk)) focusKey(fk);
+  });
+}
+
+/* ---------- drag something on the menu to another day ---------- */
+
+let drag = null; /* { weekId, day, meal, item, el } while a menu item is being dragged */
+const elementOf = (node) => (node instanceof Element ? node : node && node.parentElement ? node.parentElement : null);
+
+function clearDrop() {
+  $$('#menu-days .is-drop').forEach((el) => el.classList.remove('is-drop'));
+}
+function endDrag() {
+  if (!drag) return;
+  drag.el.classList.remove('is-dragging');
+  drag = null;
+  clearDrop();
+}
+/* The day under the pointer, when the dragged item may land there. */
+function dropDay(e) {
+  const from = elementOf(e.target);
+  const li = from ? from.closest('#menu-days .day') : null;
+  if (!drag || !li || li.classList.contains('is-editing')) return null;
+  if (route.view !== 'menu' || route.weekId !== drag.weekId || Number(li.dataset.day) === drag.day) return null;
+  return li;
+}
+
+app.addEventListener('dragstart', (e) => {
+  const from = elementOf(e.target);
+  const el = from ? from.closest('#menu-days .mi') : null;
+  if (!el) return;
+  const li = el.closest('.day');
+  const wk = weekState(route.weekId);
+  const day = li ? Number(li.dataset.day) : -1;
+  const item = wk && wk.days[day] ? mealItems(wk.days[day], el.dataset.meal)[Number(el.dataset.at)] : null;
+  if (!item || ui.menu.editDay !== null) { e.preventDefault(); return; }
+  endDrag();
+  drag = { weekId: route.weekId, day, meal: el.dataset.meal, item, el };
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', resolveItem(item).title);
+  el.addEventListener('dragend', endDrag, { once: true });
+  setTimeout(() => { if (drag && drag.el === el) el.classList.add('is-dragging'); }, 0);
+});
+
+document.addEventListener('dragover', (e) => {
+  if (!drag) return;
+  const li = dropDay(e);
+  if (!li) { clearDrop(); return; }
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  if (!li.classList.contains('is-drop')) { clearDrop(); li.classList.add('is-drop'); }
+});
+
+document.addEventListener('drop', (e) => {
+  if (!drag) return;
+  const li = dropDay(e);
+  const moved = drag;
+  endDrag();
+  if (!li) return;
+  e.preventDefault();
+  const to = Number(li.dataset.day);
+  const title = resolveItem(moved.item).title;
+  commitWeek((wk) => {
+    moveItem(wk.days, { day: moved.day, meal: moved.meal }, { day: to, meal: moved.meal }, moved.item);
+  }, {
+    instant: () => { renderDays(); announce(title + ' moved to ' + DAYS[to]); },
+  });
+});
+document.addEventListener('dragend', endDrag);
+
 /* ---------- events ---------- */
 
 const actions = {
@@ -1274,6 +1522,10 @@ const actions = {
   },
   'delete-yes': (btn) => deleteRecipe(btn),
 
+  'add-to-menu': (btn) => openAdder(btn),
+  'adder-close': () => closeAdder(),
+  'adder-day': (btn) => addFromAdder(Number(btn.dataset.day)),
+
   'edit-day': (btn) => openDay(Number(btn.dataset.day)),
   'cancel-day': () => closeDay(ui.menu.editDay),
   'edit-also': () => {
@@ -1339,7 +1591,9 @@ const forms = {
     const i = Number(form.dataset.day);
     const dinner = toItem(form.elements.dinner.value) || { recipeId: null, text: '' };
     const sides = parseSides(form.elements.sides.value);
-    commitWeek((wk) => { wk.days[i] = { dinner, sides }; }, { form, after: () => closeDay(i) });
+    const breakfast = parseSides(form.elements.breakfast.value);
+    const lunch = parseSides(form.elements.lunch.value);
+    commitWeek((wk) => { wk.days[i] = { dinner, sides, breakfast, lunch }; }, { form, after: () => closeDay(i) });
   },
   also: (form) => {
     const also = list(form.elements.also.value);

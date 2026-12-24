@@ -205,7 +205,7 @@ describe('live smoke script', () => {
   test('passes against a healthy deployment whose data is locked down', async () => {
     const { code, out, site } = await smokeAgainst({});
     assert.equal(code, 0, out);
-    assert.match(out, /All 11 checks passed/);
+    assert.match(out, /All 12 checks passed/);
     assert.doesNotMatch(out, /FAIL/);
     assert.deepEqual(site.firestoreRequests, [
       '/v1/projects/demo-smoke/databases/(default)/documents/recipes',
@@ -220,7 +220,7 @@ describe('live smoke script', () => {
     assert.match(out, /FAIL {2}Firestore refuses an anonymous read of recipes/);
     assert.match(out, /FAIL {2}Firestore refuses an anonymous read of config\/access/);
     assert.match(out, /read was ALLOWED/);
-    assert.match(out, /3 of 11 checks failed/);
+    assert.match(out, /3 of 12 checks failed/);
   });
 
   test('fails when the project id is wrong', async () => {
@@ -233,7 +233,7 @@ describe('live smoke script', () => {
     const { code, out } = await smokeAgainst({ title: 'Welcome to nginx' });
     assert.equal(code, 1);
     assert.match(out, /FAIL {2}the site answers 200 with the Menu Plan page/);
-    assert.match(out, /1 of 11 checks failed/);
+    assert.match(out, /1 of 12 checks failed/);
   });
 
   test('fails when the deployed config is missing, belongs to another project, or the example leaked', async () => {
@@ -254,7 +254,7 @@ describe('live smoke script', () => {
     await close(server);
     const { code, out } = await runSmoke({ SMOKE_URL: origin, SMOKE_PROJECT_ID: 'demo-smoke', SMOKE_FIRESTORE_ORIGIN: origin });
     assert.equal(code, 1);
-    assert.match(out, /11 of 11 checks failed/);
+    assert.match(out, /12 of 12 checks failed/);
     assert.doesNotMatch(out, /\n\s+at /, 'no stack traces');
   });
 });

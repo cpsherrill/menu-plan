@@ -274,11 +274,68 @@ test.describe('writing to Firestore', () => {
     expect(week.days[2]).toEqual({
       dinner: { recipeId: 'r-lentil-soup', text: 'Lentil soup' },
       sides: [{ recipeId: null, text: 'Bread' }, { recipeId: 'r-apple-cake', text: 'Apple cake' }],
+      breakfast: [],
+      lunch: [],
     });
-    expect(week.days[0]).toEqual({ dinner: { recipeId: null, text: '' }, sides: [] });
+    expect(week.days[0]).toEqual({ dinner: { recipeId: null, text: '' }, sides: [], breakfast: [], lunch: [] });
     expect(week.also).toEqual([]);
     expect(week.lunch.categories.map((c) => c.name)).toEqual(['Carb', 'Protein', 'Vegetable', 'Fruit']);
     expect(week.updatedAt).toBe('<server time>');
+  });
+
+  test('the plus on a recipe writes it into the chosen day and meal of the week', async ({ app, page }) => {
+    await openSignedIn(page, app, '#/all');
+    await app.addToMenu('Apple cake', 'Friday', { meal: 'Breakfast' });
+    await expect(app.toast).toHaveText('Added to Friday breakfast');
+
+    const writes = await writesIn(page);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ op: 'set', path: 'weeks/2026-05-11' });
+    expect(writes[0].data.days[4]).toEqual({
+      dinner: { recipeId: null, text: '' },
+      sides: [],
+      breakfast: [{ recipeId: 'r-apple-cake', text: 'Apple cake' }],
+      lunch: [],
+    });
+    expect(writes[0].data.updatedAt).toBe('<server time>');
+  });
+
+  test('a recipe added for next week is written under next Monday', async ({ app, page }) => {
+    await openSignedIn(page, app, '#/all');
+    await app.addToMenu('Lentil soup', 'Monday', { week: 'Next week' });
+
+    const writes = await writesIn(page);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ op: 'set', path: 'weeks/2026-05-18' });
+    expect(writes[0].data.days[0].dinner).toEqual({ recipeId: 'r-lentil-soup', text: 'Lentil soup' });
+  });
+
+  test('a week saved before breakfast and lunch existed still opens, and a drag rewrites it whole', async ({ app, page }) => {
+    await openSignedIn(page, app, '#/menu', {
+      docs: {
+        'config/access': { emails: [COOK.email] },
+        'recipes/r-lentil-soup': { title: 'Lentil soup' },
+        'weeks/2026-05-11': {
+          days: [{ dinner: { recipeId: 'r-lentil-soup', text: 'Lentil soup' }, sides: [{ recipeId: null, text: 'Bread' }] }],
+          also: [],
+          lunch: { categories: [], picks: {} },
+        },
+      },
+    });
+    await expect(app.day('Monday')).toContainText('Monday, May 11: Lentil soup');
+    await app.drag(app.menuItem('Monday', 'Lentil soup'), app.day('Tuesday'));
+    await expect(app.day('Tuesday')).toContainText('Tuesday, May 12: Lentil soup');
+
+    const writes = await writesIn(page);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ op: 'set', path: 'weeks/2026-05-11' });
+    expect(writes[0].data.days[0]).toEqual({ dinner: { recipeId: null, text: '' }, sides: [], breakfast: [], lunch: [] });
+    expect(writes[0].data.days[1]).toEqual({
+      dinner: { recipeId: 'r-lentil-soup', text: 'Lentil soup' },
+      sides: [{ recipeId: null, text: 'Bread' }],
+      breakfast: [],
+      lunch: [],
+    });
   });
 
   test('clearing a lunch pick rewrites the week without it', async ({ app, page }) => {

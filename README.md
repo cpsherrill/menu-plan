@@ -10,7 +10,7 @@ It is a static web app (hand-written HTML, CSS, and JavaScript, no build step) o
 
 - **Search.** Title matches first, then tag matches, then recipes that contain the ingredient. Singular and plural match each other, accents are ignored, and results appear as you type.
 - **Recipes.** Title, tags, time, servings, source, ingredients, steps, and family notes. Add, edit, and delete. A line ending in a colon ("Sauce:") becomes a sub-heading.
-- **Weekly menu.** Dinners and sides for each day, linked to recipes or written as plain text.
+- **Weekly menu.** Dinners and sides for each day, plus breakfast and lunch when you want them, linked to recipes or written as plain text. The plus on any recipe puts it on a day and meal of this week or next, and anything on the menu can be dragged to another day.
 - **School lunches.** Options in groups (carb, protein, vegetable, fruit), with one pick per group for each school day.
 - **Phone and desktop.** Works offline once it has loaded, for the grocery store.
 
@@ -38,7 +38,7 @@ Then open http://localhost:8000/?demo. Demo mode runs on sample data in memory a
 | Path | Holds |
 |---|---|
 | `recipes/{id}` | `title`, `tags[]`, `quick`, `minutes`, `servings`, `source`, `sourceUrl`, `ingredients[]`, `steps[]`, `notes`, `origin`, `legacy`, `createdAt`, `updatedAt` |
-| `weeks/{YYYY-MM-DD}` | Keyed by the week's Monday: `days[7]` (each a `dinner` and `sides[]`), `also[]`, and `lunch` (`categories[]` and `picks`) |
+| `weeks/{YYYY-MM-DD}` | Keyed by the week's Monday: `days[7]` (each a `dinner`, `sides[]`, `breakfast[]` and `lunch[]`), `also[]`, and `lunch` (`categories[]` and `picks`) |
 | `config/access` | `emails[]`, the sign-in list |
 
 ## Layout
@@ -48,6 +48,7 @@ Then open http://localhost:8000/?demo. Demo mode runs on sample data in memory a
 | `public/index.html`, `styles.css`, `app.js` | The app: routing and views |
 | `public/search.js` | Search and ranking, pure functions |
 | `public/store.js` | Data layer: Firebase store and in-memory demo store |
+| `public/week.js` | The meals of a day and moving them between days, pure functions |
 | `public/demo-data.js` | Sample data for demo mode |
 | `firestore.rules`, `firebase.json` | Security rules and hosting config |
 | `tests/`, `playwright.config.js`, `package.json` | The test suite and its tooling. Nothing here is deployed |

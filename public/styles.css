@@ -241,6 +241,10 @@ main:focus { outline: none; }
 .dish a:hover, .sides a:hover { color: var(--terra-dark); text-decoration-color: currentColor; }
 .sides { color: var(--ink-soft); font-size: 15.5px; }
 .day-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 4px; font-size: 14.5px; color: var(--ink-soft); }
+.meal { margin-top: 4px; color: var(--ink-soft); font-size: 15.5px; }
+.meal .label { display: inline; margin-right: 8px; }
+.meal a { color: inherit; text-decoration: underline; text-decoration-color: var(--edge); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.meal a:hover { color: var(--terra-dark); text-decoration-color: currentColor; }
 .tonight { font-size: 13px; font-weight: 700; color: var(--terra-dark); letter-spacing: 0.02em; }
 
 .time { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
@@ -276,10 +280,14 @@ main:focus { outline: none; }
 .card article { display: flex; flex-direction: column; height: 100%; }
 .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .card h3 { font-size: 22px; min-width: 0; }
+.card-side { flex: none; display: flex; align-items: flex-start; gap: 10px; }
+/* Sits above the link that covers the whole card. */
+.add-btn { position: relative; z-index: 1; margin: -6px -6px -6px 0; background: var(--paper); }
+.add-btn:hover { background: var(--terra-tint); border-color: var(--terra); }
 .card-link { color: inherit; text-decoration: none; }
 .card-link::after { content: ""; position: absolute; inset: 0; border-radius: 20px; }
 .card-link:focus-visible { outline: none; }
-.card .quick { margin-top: 2px; }
+.card .quick { margin-top: 5px; }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 8px; font-size: 15.5px; color: var(--ink-soft); }
 .lines { margin-top: 12px; padding: 10px 14px; background: var(--cream); border-radius: 14px; font-size: 16px; }
 .lines li + li { margin-top: 4px; }
@@ -394,6 +402,9 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-weight: 700; font-s
 .day.is-editing { align-items: flex-start; }
 .day-form { flex: 1; min-width: 0; display: grid; gap: 12px; }
 .day-form .field > label { font-size: 15px; }
+.mi { cursor: grab; border-radius: 6px; }
+.mi.is-dragging { opacity: 0.4; }
+.days .day.is-drop { outline: 3px dashed var(--terra); outline-offset: 3px; border-radius: 14px; background: var(--terra-tint); }
 .also { margin-top: 16px; background: var(--sand); border-color: transparent; }
 .also .panel-head { align-items: center; margin-bottom: 10px; }
 .also-list li { position: relative; padding-left: 18px; }
@@ -443,6 +454,36 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-weight: 700; font-s
 .slot:not(.is-filled) .slot-pick { font-weight: 400; color: var(--ink-soft); }
 .lunch-form { display: grid; gap: 14px; }
 
+/* ---------- add to menu ---------- */
+.adder {
+  width: 100%; max-width: none; max-height: 92vh; max-height: 92dvh; margin: 0; padding: 0;
+  position: fixed; inset: auto 0 0 0; overflow: auto;
+  background: var(--paper); color: var(--ink);
+  border: 1px solid var(--line); border-bottom: 0; border-radius: 24px 24px 0 0;
+  box-shadow: 0 16px 44px rgba(90, 50, 25, 0.24);
+}
+.adder::backdrop { background: rgba(58, 42, 32, 0.34); }
+.adder-in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+.adder-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.adder-head h2 { font-size: 22px; }
+.adder-head .icon-btn { margin: -8px -8px 0 0; }
+.adder-what { color: var(--ink-soft); margin-top: 2px; overflow-wrap: anywhere; }
+.adder-wait { padding: 20px 0; text-align: center; }
+.adder-days { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.adder-day {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 4px 12px 4px 4px;
+  background: var(--cream); border: 2px solid var(--line); border-radius: 16px; cursor: pointer; text-align: left;
+}
+.adder-day:hover { border-color: var(--terra); background: var(--terra-tint); }
+.adder-day .tile { width: 44px; height: 44px; border-radius: 12px; background: var(--sand); }
+.adder-day .tile .dow { font-size: 11px; }
+.adder-day .tile .num { font-size: 18px; }
+.adder-day.is-today .tile { background: var(--terra); color: #fff; }
+.adder-day.is-today .tile .dow { color: #fff; }
+.adder-have { flex: 1; min-width: 0; font-size: 15.5px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adder-plus { flex: none; color: var(--terra-dark); }
+.adder-day[disabled] { opacity: 0.6; cursor: default; }
+
 /* ---------- sign-in ---------- */
 body.is-gate .top { display: none; }
 body.is-gate main { padding-bottom: 0; }
@@ -491,6 +532,10 @@ body.is-gate main { padding-bottom: 0; }
   .daypick { max-width: 520px; }
   .family-notes { padding: 24px; }
   .recipe-head { padding-top: 12px; }
+  .adder { inset: 0; margin: auto; width: 380px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); border: 1px solid var(--line); border-radius: 22px; }
+  .adder.is-anchored { inset: auto; margin: 0; }
+  .adder.is-anchored::backdrop { background: transparent; }
+  .adder-in { padding: 18px; }
 }
 @media (min-width: 860px) {
   .cards { grid-template-columns: 1fr 1fr; gap: 16px; }
