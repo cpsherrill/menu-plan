@@ -345,6 +345,16 @@ export const recipes = [
     origin: 'app',
     legacy: null,
   },
+
+  /* Staples: a name and its food groups, and no recipe. */
+  { id: 'demo-staple-apples', kind: 'staple', title: 'Apples', groups: ['Fruit'], tags: [], ingredients: [], steps: [], origin: 'app', legacy: null },
+  { id: 'demo-staple-crackers-and-cheese', kind: 'staple', title: 'Crackers and cheese', groups: ['Carb', 'Protein'], tags: ['Vegetarian'], ingredients: [], steps: [], origin: 'app', legacy: null },
+  { id: 'demo-staple-cucumber-slices', kind: 'staple', title: 'Cucumber slices', groups: ['Vegetable'], tags: ['Gluten-free'], ingredients: [], steps: [], origin: 'app', legacy: null },
+  { id: 'demo-staple-hard-boiled-eggs', kind: 'staple', title: 'Hard-boiled eggs', groups: ['Protein'], tags: ['Gluten-free', 'Vegetarian'], ingredients: [], steps: [], origin: 'app', legacy: null },
+  { id: 'demo-staple-kiwi', kind: 'staple', title: 'Kiwi', groups: ['Fruit'], tags: [], ingredients: [], steps: [], origin: 'app', legacy: null },
+  { id: 'demo-staple-pears', kind: 'staple', title: 'Pears', groups: ['Fruit'], tags: [], ingredients: [], steps: [], origin: 'app', legacy: null },
+  { id: 'demo-staple-potato-chips', kind: 'staple', title: 'Potato chips', groups: ['Carb'], tags: ['Gluten-free'], ingredients: [], steps: [], origin: 'app', legacy: null },
+  { id: 'demo-staple-tortillas', kind: 'staple', title: 'Tortillas', groups: ['Carb'], tags: [], ingredients: [], steps: [], origin: 'app', legacy: null },
 ];
 
 /* One sample week, Monday first. The demo store files it under the current week. */

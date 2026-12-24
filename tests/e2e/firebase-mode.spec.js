@@ -262,7 +262,7 @@ test.describe('writing to Firestore', () => {
 
   test('planning a day writes the whole week under its Monday, linking the recipe by id', async ({ app, page }) => {
     await openSignedIn(page, app, '#/menu');
-    await app.planDay('Wednesday', { dinner: 'lentil soup', sides: 'Bread, apple cake' });
+    await app.planDay('Wednesday', { dinner: 'lentil soup, Bread, apple cake' });
     await expect(app.day('Wednesday').getByRole('link')).toHaveText(['Lentil soup', 'Apple cake']);
 
     const writes = await writesIn(page);
@@ -329,10 +329,10 @@ test.describe('writing to Firestore', () => {
     const writes = await writesIn(page);
     expect(writes).toHaveLength(1);
     expect(writes[0]).toMatchObject({ op: 'set', path: 'weeks/2026-05-11' });
-    expect(writes[0].data.days[0]).toEqual({ dinner: { recipeId: null, text: '' }, sides: [], breakfast: [], lunch: [] });
+    expect(writes[0].data.days[0]).toEqual({ dinner: { recipeId: null, text: 'Bread' }, sides: [], breakfast: [], lunch: [] });
     expect(writes[0].data.days[1]).toEqual({
       dinner: { recipeId: 'r-lentil-soup', text: 'Lentil soup' },
-      sides: [{ recipeId: null, text: 'Bread' }],
+      sides: [],
       breakfast: [],
       lunch: [],
     });

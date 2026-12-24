@@ -116,6 +116,17 @@ main:focus { outline: none; }
 }
 .toast.is-on { opacity: 1; visibility: visible; }
 
+/* Where a dragged menu item is dropped to take it off the menu. */
+.trash {
+  position: fixed; right: 16px; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 50;
+  display: none; place-items: center; width: 76px; height: 76px;
+  border: 2px dashed var(--danger); border-radius: 50%; background: var(--paper); color: var(--danger);
+  box-shadow: 0 10px 28px rgba(58, 42, 32, 0.22);
+}
+.trash.is-on { display: grid; }
+.trash.is-drop { border-style: solid; background: var(--danger); color: var(--paper); }
+.trash > * { pointer-events: none; }
+
 /* ---------- buttons ---------- */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -237,10 +248,11 @@ main:focus { outline: none; }
 .day-body { flex: 1; min-width: 0; }
 .dish { font-family: var(--serif); font-weight: 500; font-size: 19px; line-height: 1.25; }
 .dish.is-empty { font-family: var(--sans); font-weight: 400; font-size: 16px; color: var(--ink-soft); }
-.dish a, .sides a { color: inherit; text-decoration: underline; text-decoration-color: var(--edge); text-decoration-thickness: 1px; text-underline-offset: 3px; }
-.dish a:hover, .sides a:hover { color: var(--terra-dark); text-decoration-color: currentColor; }
-.sides { color: var(--ink-soft); font-size: 15.5px; }
-.day-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 4px; font-size: 14.5px; color: var(--ink-soft); }
+.dish a { color: inherit; text-decoration: underline; text-decoration-color: var(--edge); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.dish a:hover { color: var(--terra-dark); text-decoration-color: currentColor; }
+.dish + .dish { margin-top: 6px; }
+.dish .mi { margin-right: 6px; }
+.day-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-family: var(--sans); font-weight: 400; font-size: 14.5px; color: var(--ink-soft); }
 .meal { margin-top: 4px; color: var(--ink-soft); font-size: 15.5px; }
 .meal .label { display: inline; margin-right: 8px; }
 .meal a { color: inherit; text-decoration: underline; text-decoration-color: var(--edge); text-decoration-thickness: 1px; text-underline-offset: 3px; }
@@ -399,6 +411,23 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-weight: 700; font-s
 .confirm { background: #FBE6E0; border-radius: 18px; padding: 16px; display: grid; gap: 12px; }
 .confirm p { font-weight: 700; }
 
+/* ---------- staples ---------- */
+.staple-tags { margin-bottom: 16px; }
+.staple-groups { display: grid; gap: 16px; align-items: start; }
+.staple-group .panel-head { align-items: center; margin-bottom: 8px; min-height: 44px; }
+.staple-form { display: grid; gap: 12px; }
+.staple-group > .staple-form { margin-bottom: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.staple { display: flex; align-items: center; gap: 8px; min-height: 60px; padding: 8px 0; }
+.staple + .staple { border-top: 1px solid var(--line); }
+.staple .staple-form { flex: 1; min-width: 0; padding: 6px 0; }
+.staple .add-btn { margin: 0; }
+.staple-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.staple-name { display: block; font-weight: 600; font-size: 18px; }
+.staple-meta { display: block; color: var(--ink-soft); font-size: 14.5px; }
+.checks { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.check { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.check input { width: 22px; height: 22px; margin: 0; accent-color: var(--terra); }
+
 /* ---------- menu ---------- */
 .page-head { padding: 20px 0 18px; }
 .page-head h1 { font-size: clamp(30px, 5.4vw, 42px); }
@@ -429,6 +458,13 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-weight: 700; font-s
 .lunch-head .hint { font-size: 17px; margin-top: 2px; }
 .daypick { background: var(--paper); margin-bottom: 12px; }
 .daypick input:checked + .seg-face { background: var(--terra); color: #fff; box-shadow: none; }
+.school-lunch { background: var(--paper); border-radius: 20px; padding: 14px; margin-bottom: 12px; }
+.school-row { display: flex; align-items: center; gap: 10px; }
+.school-row .input { flex: 1; min-width: 0; }
+div.school-lunch { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.school-what { min-width: 0; overflow-wrap: anywhere; }
+.school-what p { font-family: var(--serif); font-weight: 500; font-size: 22px; line-height: 1.25; }
+.school-do { display: flex; flex-wrap: wrap; gap: 8px; }
 .progress { font-weight: 700; color: var(--terra-dark); }
 .groups { display: grid; gap: 12px; }
 .group { border: 0; margin: 0; min-width: 0; background: var(--paper); border-radius: 20px; padding: 14px 12px 12px; }
@@ -525,6 +561,8 @@ body.is-gate main { padding-bottom: 0; }
   .nav a.is-active { background: var(--paper); box-shadow: 0 1px 2px rgba(90, 50, 25, 0.14); }
   main { padding-bottom: 80px; }
   .toast { bottom: 28px; }
+  .trash { right: 32px; bottom: 28px; }
+  .staple-groups { grid-template-columns: 1fr 1fr; gap: 20px; }
 
   .finder { max-width: 700px; margin: 0 auto; padding: 64px 0 44px; text-align: center; }
   .lede { margin-bottom: 24px; font-size: 18px; }

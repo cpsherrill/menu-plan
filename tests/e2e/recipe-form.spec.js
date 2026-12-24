@@ -480,9 +480,9 @@ test.describe('hostile text in a recipe', () => {
     await expect(app.main.locator(injected)).toHaveCount(0);
 
     await app.go('#/menu');
-    await app.planDay('Friday', { dinner: HOSTILE.title, sides: '<b>side</b>' });
+    await app.planDay('Friday', { dinner: HOSTILE.title + ', <b>side</b>' });
     await expect(app.day('Friday').getByRole('link', { name: HOSTILE.title })).toBeVisible();
-    await expect(app.day('Friday')).toContainText('with <b>side</b>');
+    await expect(app.day('Friday')).toContainText('<b>side</b>');
     await expect(app.main.locator(injected)).toHaveCount(0);
 
     expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
