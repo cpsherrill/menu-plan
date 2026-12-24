@@ -4,7 +4,7 @@
 
    These are the only browser tests that do not use ?demo. */
 
-import { test, expect } from './fixtures.js';
+import { test, expect, png, photoFile } from './fixtures.js';
 import { installFakeFirebase, firebaseState, writesIn, documents, COOK, STRANGER, FAKE_CONFIG } from './fake-firebase/install.js';
 
 const signInButton = (page) => page.getByRole('button', { name: 'Sign in with Google' });
@@ -249,14 +249,14 @@ test.describe('writing to Firestore', () => {
     expect(saved.createdAt).toBe('2026-01-01T00:00:00.000Z');
   });
 
-  test('deleting a recipe deletes its document and nothing else', async ({ app, page }) => {
+  test('deleting a recipe deletes its document and its photo, and nothing else', async ({ app, page }) => {
     await openSignedIn(page, app, '#/recipe/r-apple-cake/edit');
     await page.getByRole('button', { name: 'Delete recipe' }).click();
     await page.getByRole('button', { name: 'Yes, delete it' }).click();
     await expect(app.status).toHaveText('Deleted Apple cake');
     await expect(page.getByText('Search 1 recipe by dish or by ingredient.')).toBeVisible();
 
-    expect(await writesIn(page)).toEqual([{ op: 'delete', path: 'recipes/r-apple-cake' }]);
+    expect(await writesIn(page)).toEqual([{ op: 'delete', path: 'recipes/r-apple-cake' }, { op: 'delete', path: 'photos/r-apple-cake' }]);
     expect(Object.keys(await documents(page)).sort()).toEqual(['config/access', 'recipes/r-lentil-soup']);
   });
 
@@ -368,6 +368,133 @@ test.describe('writing to Firestore', () => {
     });
     expect(result).toBe('permission-denied');
     expect((await documents(page))['config/access']).toEqual({ emails: [COOK.email] });
+  });
+});
+
+/* A stored photo and the recipe that points at it. */
+const STORED_PHOTO = { data: png(40, 30, [40, 90, 160]).toString('base64'), type: 'image/png', w: 40, h: 30 };
+const withPhoto = (extra = {}) => ({
+  docs: {
+    'config/access': { emails: [COOK.email] },
+    'recipes/r-lentil-soup': { title: 'Lentil soup', tags: ['Soup'], ingredients: ['1 cup lentils'], steps: ['Simmer.'], photo: { w: 40, h: 30, v: 7, thumb: '', credit: 'A cookbook' } },
+    'recipes/r-apple-cake': { title: 'Apple cake', tags: ['Baking'], ingredients: ['3 apples'], steps: [] },
+    'photos/r-lentil-soup': STORED_PHOTO,
+    ...extra,
+  },
+});
+const photoReads = (page) => firebaseState(page, () => globalThis.__firebase.log.filter((entry) => entry.op === 'get' && entry.path.startsWith('photos/')).map((entry) => entry.path));
+
+test.describe('photos in Firestore', () => {
+  test('a recipe with a photo fetches it once, from photos under the recipe id, and shows the credit', async ({ app, page }) => {
+    await openSignedIn(page, app, '#/recipe/r-lentil-soup', withPhoto());
+    expect(await app.naturalSize(app.photo)).toEqual({ w: 40, h: 30 });
+    await expect(page.locator('figcaption')).toHaveText('Photo: A cookbook');
+    await expect(app.photoButton).toHaveText('Change photo');
+
+    /* Another member edits the recipe: the page redraws, and the photo is not fetched again. */
+    await page.evaluate(() => {
+      const s = globalThis.__firebase;
+      s.docs['recipes/r-lentil-soup'] = { ...s.docs['recipes/r-lentil-soup'], title: 'Red lentil soup' };
+      for (const l of s.listeners) if (l.ref.path === 'recipes') l.next({ docs: Object.keys(s.docs).filter((k) => k.startsWith('recipes/')).sort().map((k) => ({ id: k.split('/')[1], data: () => s.docs[k] })) });
+    });
+    await expect(app.h1).toHaveText('Red lentil soup');
+    expect(await app.naturalSize(app.photo)).toEqual({ w: 40, h: 30 });
+    expect(await photoReads(page)).toEqual(['photos/r-lentil-soup']);
+  });
+
+  test('a recipe without a photo asks for none, and neither do the lists', async ({ app, page }) => {
+    await openSignedIn(page, app, '#/recipe/r-apple-cake', withPhoto());
+    await expect(app.photo).toHaveCount(0);
+    await app.go('#/all');
+    await expect(app.cardTitles()).toHaveText(['Apple cake', 'Lentil soup']);
+    expect(await photoReads(page)).toEqual([]);
+  });
+
+  test('says so when the photo is gone or cannot be fetched, and the recipe still reads', async ({ app, page }) => {
+    await openSignedIn(page, app, '#/recipe/r-lentil-soup', withPhoto({ 'photos/r-lentil-soup': undefined }));
+    await expect(page.locator('#photo-missing')).toHaveText('The photo did not load. Check your connection.');
+    await expect(app.h1).toHaveText('Lentil soup');
+    await expect(page.getByRole('heading', { name: 'Ingredients' })).toBeVisible();
+  });
+
+  test('a new photo is written with its recipe summary in one batch', async ({ app, page }) => {
+    await openSignedIn(page, app, '#/recipe/r-apple-cake');
+    await app.addPhoto(photoFile(400, 300));
+
+    const writes = await writesIn(page);
+    expect(writes.map((w) => w.op + ' ' + w.path)).toEqual(['set photos/r-apple-cake', 'update recipes/r-apple-cake']);
+    expect(Object.keys(writes[0].data).sort()).toEqual(['data', 'h', 'type', 'updatedAt', 'w']);
+    expect(writes[0].data).toMatchObject({ type: 'image/jpeg', w: 400, h: 300, updatedAt: '<server time>' });
+    expect(writes[0].data.data).toMatch(/^\/9j\/[A-Za-z0-9+/]+=*$/); /* base64 of a JPEG, with no data: prefix */
+
+    expect(Object.keys(writes[1].data).sort()).toEqual(['photo', 'updatedAt']);
+    const summary = writes[1].data.photo;
+    expect(Object.keys(summary).sort()).toEqual(['h', 'thumb', 'v', 'w']);
+    expect(summary).toMatchObject({ w: 400, h: 300, v: new Date('2026-05-13T16:00:00Z').getTime() });
+    expect(summary.thumb).toMatch(/^data:image\/jpeg;base64,/);
+    expect(summary.thumb.length).toBeLessThan(24000);
+
+    /* The rest of the recipe is as it was, and the photo shows without being read back. */
+    const docs = await documents(page);
+    expect(docs['recipes/r-apple-cake']).toMatchObject({ title: 'Apple cake', origin: 'app', ingredients: ['3 apples'] });
+    expect(await app.naturalSize(app.photo)).toEqual({ w: 400, h: 300 });
+    expect(await photoReads(page)).toEqual([]);
+  });
+
+  test('removing a photo deletes it and clears the summary, in one batch', async ({ app, page }) => {
+    await openSignedIn(page, app, '#/recipe/r-lentil-soup', withPhoto());
+    await app.photoButton.click();
+    await app.photoTools.getByRole('button', { name: 'Remove photo' }).click();
+    await app.photoTools.getByRole('button', { name: 'Yes, remove it' }).click();
+    await expect(app.status).toHaveText('Photo removed');
+
+    expect(await writesIn(page)).toEqual([
+      { op: 'delete', path: 'photos/r-lentil-soup' },
+      { op: 'update', path: 'recipes/r-lentil-soup', data: { photo: null, updatedAt: '<server time>' } },
+    ]);
+    const docs = await documents(page);
+    expect('photos/r-lentil-soup' in docs).toBe(false);
+    expect(docs['recipes/r-lentil-soup'].title).toBe('Lentil soup');
+    await expect(app.photo).toHaveCount(0);
+  });
+
+  test('editing a recipe does not touch its photo', async ({ app, page }) => {
+    await openSignedIn(page, app, '#/recipe/r-lentil-soup/edit', withPhoto());
+    await app.fillRecipe({ notes: 'More cumin.' });
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(app.status).toHaveText('Changes saved');
+
+    const writes = await writesIn(page);
+    expect(writes.map((w) => w.op + ' ' + w.path)).toEqual(['update recipes/r-lentil-soup']);
+    expect('photo' in writes[0].data).toBe(false);
+    expect((await documents(page))['recipes/r-lentil-soup'].photo).toMatchObject({ w: 40, h: 30, v: 7 });
+    expect(await app.naturalSize(app.photo)).toEqual({ w: 40, h: 30 });
+  });
+
+  test('a photo that cannot be saved says why, and saving again works', async ({ app, page }) => {
+    await openSignedIn(page, app, '#/recipe/r-apple-cake', { writeMode: 'fail' });
+    await app.photoButton.click();
+    await page.locator('#photo-file').setInputFiles(photoFile());
+    await expect(page.locator('#photo-error')).toHaveText('Could not save the photo. Check your connection and try again.');
+    await expect(app.photo).toHaveCount(0);
+    expect('photos/r-apple-cake' in (await documents(page))).toBe(false);
+    expect((await documents(page))['recipes/r-apple-cake'].photo).toBeUndefined();
+
+    await page.evaluate(() => { globalThis.__firebase.writeMode = 'ok'; });
+    await app.addPhoto();
+    await expect(app.photo).toBeVisible();
+  });
+
+  test('a photo that cannot be removed stays, with the question still open', async ({ app, page }) => {
+    await openSignedIn(page, app, '#/recipe/r-lentil-soup', withPhoto());
+    await page.evaluate(() => { globalThis.__firebase.writeMode = 'fail'; });
+    await app.photoButton.click();
+    await app.photoTools.getByRole('button', { name: 'Remove photo' }).click();
+    await app.photoTools.getByRole('button', { name: 'Yes, remove it' }).click();
+    await expect(page.locator('#photo-error')).toHaveText('Could not remove the photo. Check your connection and try again.');
+    await expect(app.photoTools.getByRole('button', { name: 'Yes, remove it' })).toBeEnabled();
+    await expect(app.photo).toBeVisible();
+    expect('photos/r-lentil-soup' in (await documents(page))).toBe(true);
   });
 });
 

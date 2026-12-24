@@ -429,6 +429,83 @@ describe('demo store: weeks', () => {
   });
 });
 
+describe('demo store: photos', () => {
+  const ID = demo.recipes[0].id;
+  const PHOTO = { data: 'QUJD', type: 'image/jpeg', w: 1600, h: 1200, thumb: 'data:image/jpeg;base64,QUJD' };
+
+  test('no recipe starts with a photo', async () => {
+    const store = await createStore();
+    const recipes = watchRecipes(store);
+    await settled();
+    assert.equal(recipes.last.some((r) => r.photo), false);
+    assert.equal(await store.getPhoto(ID), null);
+  });
+
+  test('saving a photo stores it and puts a summary, not the photo, on the recipe', async () => {
+    const store = await createStore();
+    const recipes = watchRecipes(store);
+    await settled();
+    const meta = await store.savePhoto(ID, PHOTO);
+    assert.deepEqual(meta, { w: 1600, h: 1200, v: NOW, thumb: PHOTO.thumb });
+    assert.deepEqual(byId(recipes.last, ID).photo, meta);
+    assert.equal('data' in byId(recipes.last, ID).photo, false);
+    assert.deepEqual(await store.getPhoto(ID), { data: 'QUJD', type: 'image/jpeg', w: 1600, h: 1200 });
+    assert.equal(byId(recipes.last, ID).title, demo.recipes[0].title, 'the rest of the recipe is untouched');
+  });
+
+  test('a credit is kept when there is one', async () => {
+    const store = await createStore();
+    const meta = await store.savePhoto(ID, { ...PHOTO, credit: 'A cookbook' });
+    assert.equal(meta.credit, 'A cookbook');
+  });
+
+  test('editing the recipe afterwards keeps its photo', async () => {
+    const store = await createStore();
+    const recipes = watchRecipes(store);
+    const meta = await store.savePhoto(ID, PHOTO);
+    await store.saveRecipe({ id: ID, title: 'Renamed' });
+    assert.equal(byId(recipes.last, ID).title, 'Renamed');
+    assert.deepEqual(byId(recipes.last, ID).photo, meta);
+  });
+
+  test('a new photo replaces the old one', async () => {
+    const store = await createStore();
+    await store.savePhoto(ID, PHOTO);
+    await store.savePhoto(ID, { ...PHOTO, data: 'WFla', w: 800, h: 600 });
+    assert.deepEqual(await store.getPhoto(ID), { data: 'WFla', type: 'image/jpeg', w: 800, h: 600 });
+  });
+
+  test('removing a photo clears both the photo and the summary', async () => {
+    const store = await createStore();
+    const recipes = watchRecipes(store);
+    await store.savePhoto(ID, PHOTO);
+    await store.deletePhoto(ID);
+    assert.equal(await store.getPhoto(ID), null);
+    assert.equal(byId(recipes.last, ID).photo, null);
+  });
+
+  test('deleting a recipe takes its photo with it', async () => {
+    const store = await createStore();
+    await store.savePhoto(ID, PHOTO);
+    await store.deleteRecipe(ID);
+    assert.equal(await store.getPhoto(ID), null);
+  });
+
+  test('a photo cannot be saved to, or removed from, a recipe that is gone', async () => {
+    const store = await createStore();
+    await assert.rejects(store.savePhoto('no-such-recipe', PHOTO), /no longer exists/);
+    await assert.rejects(store.deletePhoto('no-such-recipe'), /no longer exists/);
+    assert.equal(await store.getPhoto('no-such-recipe'), null);
+  });
+
+  test('what getPhoto returns is a copy', async () => {
+    const store = await createStore();
+    await store.savePhoto(ID, PHOTO);
+    (await store.getPhoto(ID)).data = 'changed';
+    assert.equal((await store.getPhoto(ID)).data, 'QUJD');
+  });
+});
+
 describe('demo store: write errors', () => {
   test('onError accepts a listener and returns a way to remove it', async () => {
     const store = await createStore();

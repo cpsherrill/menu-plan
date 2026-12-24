@@ -24,5 +24,17 @@ service cloud.firestore {
     match /weeks/{id} {
       allow read, write: if allowed();
     }
+
+    // One photo per recipe, under the recipe's id, as base64 text.
+    // A document holds 1 MiB, so the text is kept comfortably under that.
+    match /photos/{id} {
+      allow read, delete: if allowed();
+      allow create, update: if allowed()
+        && request.resource.data.data is string
+        && request.resource.data.data.size() <= 950000
+        && request.resource.data.type in ['image/jpeg', 'image/png', 'image/webp']
+        && request.resource.data.w is int && request.resource.data.w > 0
+        && request.resource.data.h is int && request.resource.data.h > 0;
+    }
   }
 }

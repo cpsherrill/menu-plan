@@ -10,6 +10,7 @@ It is a static web app (hand-written HTML, CSS, and JavaScript, no build step) o
 
 - **Search.** Title matches first, then tag matches, then recipes that contain the ingredient. Singular and plural match each other, accents are ignored, and results appear as you type.
 - **Recipes.** Title, tags, time, servings, source, ingredients, steps, and family notes. Add, edit, and delete. A line ending in a colon ("Sauce:") becomes a sub-heading.
+- **Photos.** One photo per recipe, taken with the phone's camera or chosen from its library, shown on the recipe and as a small square in the lists. Photos are scaled down in the browser and kept in Firestore itself, so the free plan is enough and there is no file storage to set up.
 - **Weekly menu.** Dinners and sides for each day, plus breakfast and lunch when you want them, linked to recipes or written as plain text. The plus on any recipe puts it on a day and meal of this week or next, and anything on the menu can be dragged to another day.
 - **School lunches.** Options in groups (carb, protein, vegetable, fruit), with one pick per group for each school day.
 - **Phone and desktop.** Works offline once it has loaded, for the grocery store.
@@ -37,7 +38,8 @@ Then open http://localhost:8000/?demo. Demo mode runs on sample data in memory a
 
 | Path | Holds |
 |---|---|
-| `recipes/{id}` | `title`, `tags[]`, `quick`, `minutes`, `servings`, `source`, `sourceUrl`, `ingredients[]`, `steps[]`, `notes`, `origin`, `legacy`, `createdAt`, `updatedAt` |
+| `recipes/{id}` | `title`, `tags[]`, `quick`, `minutes`, `servings`, `source`, `sourceUrl`, `ingredients[]`, `steps[]`, `notes`, `origin`, `legacy`, `createdAt`, `updatedAt`, and `photo` when it has one: a summary with `w`, `h`, a version `v`, a small `thumb` and an optional `credit` |
+| `photos/{recipeId}` | The photo itself: `data` (base64 text, at most 950,000 characters), `type`, `w`, `h`, `updatedAt` |
 | `weeks/{YYYY-MM-DD}` | Keyed by the week's Monday: `days[7]` (each a `dinner`, `sides[]`, `breakfast[]` and `lunch[]`), `also[]`, and `lunch` (`categories[]` and `picks`) |
 | `config/access` | `emails[]`, the sign-in list |
 
@@ -49,6 +51,7 @@ Then open http://localhost:8000/?demo. Demo mode runs on sample data in memory a
 | `public/search.js` | Search and ranking, pure functions |
 | `public/store.js` | Data layer: Firebase store and in-memory demo store |
 | `public/week.js` | The meals of a day and moving them between days, pure functions |
+| `public/photo.js` | Scaling a chosen picture down to fit, and checking stored photos before they are shown |
 | `public/demo-data.js` | Sample data for demo mode |
 | `firestore.rules`, `firebase.json` | Security rules and hosting config |
 | `tests/`, `playwright.config.js`, `package.json` | The test suite and its tooling. Nothing here is deployed |
@@ -67,9 +70,9 @@ npm test
 | Command | What it covers |
 |---|---|
 | `npm run check` | Every script in `public/` parses, and the repository boundary holds: no API keys, no real Firebase hosts, no email addresses outside `example.com`, no deployment config. |
-| `npm run test:unit` | Search and ranking, highlighting (including that its output is safe HTML), the week and date helpers across time zones and clock changes, and the demo store. Runs on Node's built-in test runner. |
-| `npm run test:rules` | `firestore.rules` against the Firestore emulator: signed out, not on the list, unverified, on the list, upper and lower case, a missing access list, and collections the rules do not name. Needs Java 21 or newer. |
-| `npm run test:e2e` | The app in a real browser with Playwright, at a desktop and a phone size: search, recipes, the menu, lunches, navigation, an accessibility pass with axe, and no sideways scrolling. Any console error fails a test. |
+| `npm run test:unit` | Search and ranking, highlighting (including that its output is safe HTML), the week and date helpers across time zones and clock changes, photo sizing and checking, and the demo store. Runs on Node's built-in test runner. |
+| `npm run test:rules` | `firestore.rules` against the Firestore emulator: signed out, not on the list, unverified, on the list, upper and lower case, a missing access list, what counts as a photo, and collections the rules do not name. Needs Java 21 or newer. |
+| `npm run test:e2e` | The app in a real browser with Playwright, at a desktop and a phone size: search, recipes, photos, the menu, lunches, navigation, an accessibility pass with axe, and no sideways scrolling. Any console error fails a test. |
 
 The browser tests serve `public/` from a small server of their own and open the app with `?demo`. That server always answers 404 for `firebase-config.js`, so the tests see what a clean checkout serves and never load a real config. One file, `tests/e2e/firebase-mode.spec.js`, covers sign-in and what gets written to Firestore, against a stand-in for the Firebase SDK that lives in `tests/e2e/fake-firebase/`. No test talks to a real Firebase project.
 
@@ -85,7 +88,7 @@ To check a deployed copy from the outside, give the smoke test its address and i
 SMOKE_URL=https://your-site.example SMOKE_PROJECT_ID=your-project npm run smoke
 ```
 
-It checks that the site answers with the app, that the app's files load, and that Firestore refuses an anonymous read of `recipes`, `weeks` and `config/access`. It only sends anonymous GET requests, and it is never run in CI. With the variables unset it prints how to use it and does nothing.
+It checks that the site answers with the app, that the app's files load, and that Firestore refuses an anonymous read of `recipes`, `weeks`, `photos` and `config/access`. It only sends anonymous GET requests, and it is never run in CI. With the variables unset it prints how to use it and does nothing.
 
 ## Repository boundary
 

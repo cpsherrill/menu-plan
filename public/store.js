@@ -8,7 +8,10 @@
      signIn(), signOut()
      subscribeRecipes(cb, onError) live array of recipes, each with id; returns unsubscribe
      saveRecipe(recipe)            creates without an id, updates with one; returns the id
-     deleteRecipe(id)
+     deleteRecipe(id)              also deletes the recipe's photo
+     getPhoto(recipeId)            the stored photo { data, type, w, h } or null
+     savePhoto(recipeId, photo)    photo is { data, type, w, h, thumb, credit? }; returns the summary kept on the recipe
+     deletePhoto(recipeId)
      subscribeWeek(weekId, cb, onError)   live week doc or null; returns unsubscribe
      saveWeek(weekId, data)
      latestWeekBefore(weekId)      most recent earlier week doc, or null
@@ -73,6 +76,14 @@ function clean(value) {
   return value;
 }
 
+/* What a recipe remembers about its photo. `v` changes with every new photo, so a
+   page showing the old one knows to fetch again. */
+function photoSummary(photo) {
+  const meta = { w: photo.w, h: photo.h, v: Date.now(), thumb: photo.thumb || '' };
+  if (photo.credit) meta.credit = photo.credit;
+  return meta;
+}
+
 /* ---------- Firebase store ---------- */
 
 async function createFirebaseStore(config) {
@@ -96,6 +107,7 @@ async function createFirebaseStore(config) {
   }
 
   const recipesCol = fs.collection(db, 'recipes');
+  const photoRef = (id) => fs.doc(db, 'photos', id);
   const weekRef = (weekId) => fs.doc(db, 'weeks', weekId);
   const accessRef = fs.doc(db, 'config', 'access');
 
@@ -195,7 +207,32 @@ async function createFirebaseStore(config) {
     },
 
     async deleteRecipe(id) {
-      await settle(fs.deleteDoc(fs.doc(recipesCol, id)));
+      const batch = fs.writeBatch(db);
+      batch.delete(fs.doc(recipesCol, id));
+      batch.delete(photoRef(id));
+      await settle(batch.commit());
+    },
+
+    async getPhoto(id) {
+      const snap = await fs.getDoc(photoRef(id));
+      return snap.exists() ? snap.data() : null;
+    },
+
+    /* The photo and the recipe's summary of it change together or not at all. */
+    async savePhoto(id, photo) {
+      const meta = photoSummary(photo);
+      const batch = fs.writeBatch(db);
+      batch.set(photoRef(id), { data: photo.data, type: photo.type, w: photo.w, h: photo.h, updatedAt: fs.serverTimestamp() });
+      batch.update(fs.doc(recipesCol, id), { photo: meta, updatedAt: fs.serverTimestamp() });
+      await settle(batch.commit());
+      return meta;
+    },
+
+    async deletePhoto(id) {
+      const batch = fs.writeBatch(db);
+      batch.delete(photoRef(id));
+      batch.update(fs.doc(recipesCol, id), { photo: null, updatedAt: fs.serverTimestamp() });
+      await settle(batch.commit());
     },
 
     subscribeWeek(weekId, cb, onError) {
@@ -244,6 +281,7 @@ async function createDemoStore() {
 
   const recipes = new Map(demo.recipes.map((r) => [r.id, { ...copy(r), createdAt: new Date(), updatedAt: new Date() }]));
   const weeks = new Map([[weekIdOf(), { ...copy(demo.week), updatedAt: new Date() }]]);
+  const photos = new Map();
   const recipeSubs = new Set();
   const weekSubs = new Map();
   const authSubs = new Set();
@@ -294,6 +332,27 @@ async function createDemoStore() {
 
     async deleteRecipe(id) {
       recipes.delete(id);
+      photos.delete(id);
+      emitRecipes();
+    },
+
+    async getPhoto(id) {
+      return photos.has(id) ? copy(photos.get(id)) : null;
+    },
+
+    async savePhoto(id, photo) {
+      if (!recipes.has(id)) throw new Error('That recipe no longer exists.');
+      const meta = photoSummary(photo);
+      photos.set(id, { data: photo.data, type: photo.type, w: photo.w, h: photo.h });
+      recipes.set(id, { ...recipes.get(id), photo: meta, updatedAt: new Date() });
+      emitRecipes();
+      return copy(meta);
+    },
+
+    async deletePhoto(id) {
+      if (!recipes.has(id)) throw new Error('That recipe no longer exists.');
+      photos.delete(id);
+      recipes.set(id, { ...recipes.get(id), photo: null, updatedAt: new Date() });
       emitRecipes();
     },
 

@@ -10,6 +10,7 @@
 
 import { test as base, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import { deflateSync, crc32 } from 'node:zlib';
 
 export { expect };
 
@@ -48,6 +49,32 @@ export const ROUTES = [
   { name: 'menu for a week further away', hash: '#/menu/2026-06-15', h1: 'Week of June 15', title: 'Menu, week of June 15, Menu Plan' },
 ];
 
+/* A real PNG of one flat colour, made here so the tests carry no image files. */
+export function png(width, height, [r, g, b] = [168, 71, 42]) {
+  const row = Buffer.alloc(1 + width * 3);
+  for (let x = 0; x < width; x += 1) row.set([r, g, b], 1 + x * 3);
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const check = Buffer.alloc(4);
+    check.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, check]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8); /* 8 bits a channel, RGB */
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+/* A file as a person would pick it. */
+export const photoFile = (width = 400, height = 300, colour, name = 'dinner.png') => ({ name, mimeType: 'image/png', buffer: png(width, height, colour) });
+
 const FONT_HOSTS = new Set(['fonts.googleapis.com', 'fonts.gstatic.com']);
 
 /* The app as a person sees it: named places on the page and the things one does there. */
@@ -67,6 +94,9 @@ export class App {
     this.lunch = page.locator('#menu-lunch');
     this.lunchBox = page.locator('.lunchbox');
     this.adder = page.getByRole('dialog', { name: 'Add to the menu' });
+    this.photoButton = page.getByRole('button', { name: /^(Add|Change) photo$/ });
+    this.photoTools = page.getByRole('group', { name: 'Photo', exact: true });
+    this.photo = page.locator('#recipe-photo');
   }
 
   /* Loads the app in demo mode at a route and waits until it has rendered. */
@@ -226,6 +256,28 @@ export class App {
     if (meal) await this.adder.getByRole('radio', { name: meal, exact: true }).check();
     await this.adderDay(day).click();
     await expect(this.adder).toBeHidden();
+  }
+
+  /* ----- photos ----- */
+
+  /* The size of the picture an <img> is really showing, once it has loaded. */
+  async naturalSize(img) {
+    await expect.poll(() => img.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
+    return img.evaluate((el) => ({ w: el.naturalWidth, h: el.naturalHeight }));
+  }
+
+  /* Adds or replaces the photo on the recipe page that is open, through the file window. */
+  async addPhoto(file = photoFile()) {
+    if (await this.photoTools.isHidden()) await this.photoButton.click();
+    const choosing = this.page.waitForEvent('filechooser');
+    await this.photoTools.getByRole('button', { name: 'Choose a photo' }).click();
+    await (await choosing).setFiles(file);
+    await expect(this.status).toHaveText('Photo saved');
+  }
+
+  /* The small photo on a recipe's card in a list. */
+  cardThumb(title) {
+    return this.card(title).locator('img.card-thumb');
   }
 
   /* ----- lunches ----- */

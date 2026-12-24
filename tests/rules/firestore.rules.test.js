@@ -4,8 +4,8 @@
    file inside it. The project id starts with demo-, so nothing here can reach a real project.
 
    The rule under test: only a signed-in user whose verified, lowercased email is in the
-   `emails` array of config/access may read or write recipes and weeks. The same people
-   may read config, and nobody may write it. */
+   `emails` array of config/access may read or write recipes, weeks and photos. The same
+   people may read config, and nobody may write it. A photo must also look like a photo. */
 
 import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -57,7 +57,9 @@ const SEED = {
   'recipes/bread': { title: 'Flatbread', tags: ['Baking'], ingredients: ['2 cups flour'], origin: 'app', legacy: null },
   'weeks/2026-05-04': { days: [], also: [], lunch: { categories: [], picks: {} } },
   'weeks/2026-05-11': { days: [], also: ['Bread'], lunch: { categories: [], picks: {} } },
+  'photos/soup': { data: 'AAAA', type: 'image/jpeg', w: 4, h: 3 },
 };
+const PHOTO = { data: 'QUJD', type: 'image/jpeg', w: 1600, h: 1200 };
 
 /* Writes documents with the rules switched off, as the Firebase console or an admin script would. */
 async function adminWrite(docs) {
@@ -69,11 +71,11 @@ async function adminWrite(docs) {
   });
 }
 
-/* Everything in the three collections the app uses, read with the rules switched off. */
+/* Everything in the collections the app uses, read with the rules switched off. */
 async function adminReadAll() {
   const all = {};
   await env.withSecurityRulesDisabled(async (context) => {
-    for (const name of ['config', 'recipes', 'weeks']) {
+    for (const name of ['config', 'recipes', 'weeks', 'photos']) {
       const snap = await context.firestore().collection(name).get();
       snap.forEach((doc) => { all[name + '/' + doc.id] = doc.data(); });
     }
@@ -122,6 +124,9 @@ const DATA_READS = {
   'list the weeks': (db) => db.collection('weeks').get(),
   'query the earlier weeks, as the menu does': (db) => db.collection('weeks')
     .where(documentId, '>=', '2025-05-05').where(documentId, '<', '2026-05-11').get(),
+  'get a photo': (db) => db.doc('photos/soup').get(),
+  'get a photo that does not exist': (db) => db.doc('photos/bread').get(),
+  'list the photos': (db) => db.collection('photos').get(),
 };
 
 const DATA_WRITES = {
@@ -134,6 +139,21 @@ const DATA_WRITES = {
   'overwrite a week': (db) => db.doc('weeks/2026-05-11').set({ days: [], also: ['Changed'], lunch: { categories: [], picks: {} } }),
   'update a week': (db) => db.doc('weeks/2026-05-11').update({ also: ['Changed'] }),
   'delete a week': (db) => db.doc('weeks/2026-05-11').delete(),
+  'add a photo': (db) => db.doc('photos/bread').set(PHOTO),
+  'replace a photo': (db) => db.doc('photos/soup').set(PHOTO),
+  'delete a photo': (db) => db.doc('photos/soup').delete(),
+  'save a photo and its summary on the recipe together, as the app does': (db) => {
+    const batch = db.batch();
+    batch.set(db.doc('photos/bread'), PHOTO);
+    batch.update(db.doc('recipes/bread'), { photo: { w: 1600, h: 1200, v: 1, thumb: '' } });
+    return batch.commit();
+  },
+  'delete a recipe and its photo together, as the app does': (db) => {
+    const batch = db.batch();
+    batch.delete(db.doc('recipes/soup'));
+    batch.delete(db.doc('photos/soup'));
+    return batch.commit();
+  },
 };
 
 const CONFIG_READS = {
@@ -256,6 +276,55 @@ describe('someone on the list, with a verified address', () => {
   describe('but even they', () => {
     refusesAll(CONFIG_WRITES, member);
   });
+
+  describe('saving a photo', () => {
+    const save = (photo) => member().doc('photos/bread').set(photo);
+
+    test('accepts JPEG, PNG and WebP', async () => {
+      for (const type of ['image/jpeg', 'image/png', 'image/webp']) await assertSucceeds(save({ ...PHOTO, type }));
+    });
+
+    test('accepts a large photo that still fits in a document', async () => {
+      await assertSucceeds(save({ ...PHOTO, data: 'A'.repeat(900000) }));
+    });
+
+    test('refuses one too large to store', async () => {
+      await assertFails(save({ ...PHOTO, data: 'A'.repeat(950001) }));
+      assert.equal(await adminRead('photos/bread'), null);
+    });
+
+    test('refuses anything that is not a photo', async () => {
+      const wrong = [
+        { ...PHOTO, type: 'image/svg+xml' },
+        { ...PHOTO, type: 'text/html' },
+        { ...PHOTO, data: 12345 },
+        { ...PHOTO, w: 0 },
+        { ...PHOTO, h: -3 },
+        { ...PHOTO, w: '1600' },
+        { type: 'image/jpeg', w: 1600, h: 1200 },
+        { data: 'QUJD', w: 1600, h: 1200 },
+        { data: 'QUJD', type: 'image/jpeg' },
+      ];
+      for (const photo of wrong) await assertFails(save(photo));
+      assert.equal(await adminRead('photos/bread'), null);
+    });
+
+    test('an update may not turn a photo into something else', async () => {
+      await assertFails(member().doc('photos/soup').update({ type: 'text/html' }));
+      await assertFails(member().doc('photos/soup').update({ data: 'A'.repeat(950001) }));
+      await assertSucceeds(member().doc('photos/soup').update({ w: 8, h: 6 }));
+      assert.deepEqual(await adminRead('photos/soup'), { ...SEED['photos/soup'], w: 8, h: 6 });
+    });
+
+    test('a photo that is refused takes the recipe change in the same batch with it', async () => {
+      const db = member();
+      const batch = db.batch();
+      batch.set(db.doc('photos/bread'), { ...PHOTO, type: 'text/html' });
+      batch.update(db.doc('recipes/bread'), { photo: { w: 1600, h: 1200, v: 1, thumb: '' } });
+      await assertFails(batch.commit());
+      await assertSeedUntouched();
+    });
+  });
 });
 
 describe('upper and lower case in addresses', () => {
@@ -339,7 +408,7 @@ describe('when config/access is missing or unusable', () => {
 });
 
 describe('collections the rules do not name', () => {
-  const paths = ['secrets/one', 'users/uid-member', 'recipe/soup', 'Recipes/soup', 'recipes/soup/comments/first', 'weeks/2026-05-11/days/monday', 'config/access/history/first'];
+  const paths = ['secrets/one', 'users/uid-member', 'recipe/soup', 'Recipes/soup', 'photo/soup', 'photos/soup/sizes/small', 'recipes/soup/comments/first', 'weeks/2026-05-11/days/monday', 'config/access/history/first'];
 
   test('are closed to everyone, including people on the list', async () => {
     await adminWrite(Object.fromEntries(paths.map((path) => [path, { present: true }])));

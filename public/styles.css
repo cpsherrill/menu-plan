@@ -279,7 +279,8 @@ main:focus { outline: none; }
 .card:has(.card-link:focus-visible) { outline: 3px solid var(--terra); outline-offset: 2px; }
 .card article { display: flex; flex-direction: column; height: 100%; }
 .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.card h3 { font-size: 22px; min-width: 0; }
+.card h3 { font-size: 22px; min-width: 0; flex: 1; }
+.card-thumb { flex: none; width: 56px; height: 56px; border-radius: 14px; object-fit: cover; background: var(--sand); }
 .card-side { flex: none; display: flex; align-items: flex-start; gap: 10px; }
 /* Sits above the link that covers the whole card. */
 .add-btn { position: relative; z-index: 1; margin: -6px -6px -6px 0; background: var(--paper); }
@@ -318,6 +319,15 @@ mark { background: var(--mark); color: inherit; border-radius: 5px; padding: 1px
 .recipe-tags { margin-top: 14px; }
 .recipe-tags .chip { font-size: 15px; }
 .recipe-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.photo-tools { margin-top: 12px; padding: 14px; background: var(--sand); border-radius: 18px; display: grid; gap: 12px; }
+.photo-tools[hidden] { display: none; }
+.photo-btns { display: flex; flex-wrap: wrap; gap: 10px; }
+.photo-q { font-weight: 700; }
+.photo-status { color: var(--ink-soft); font-size: 15.5px; }
+.recipe-photo { margin: 22px 0 0; max-width: 720px; }
+.recipe-photo img { display: block; width: 100%; height: auto; max-height: 70vh; object-fit: cover; border-radius: 22px; background: var(--sand); }
+.recipe-photo figcaption { margin-top: 6px; font-size: 13.5px; color: var(--ink-soft); }
+.photo-missing { margin-top: 8px; font-size: 15.5px; color: var(--ink-soft); }
 .recipe-cols { display: grid; gap: 28px; margin-top: 24px; }
 .recipe-cols h2 { font-size: 24px; margin-bottom: 10px; }
 .ingredients.panel h2 { font-size: 24px; }

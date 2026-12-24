@@ -68,7 +68,7 @@ check('the site answers 200 with the Menu Plan page', async () => {
   expect(/<meta[^>]+name="robots"[^>]+noindex/i.test(html), 'the page does not ask search engines to stay away');
 });
 
-for (const [file, type] of [['app.js', /javascript/i], ['search.js', /javascript/i], ['store.js', /javascript/i], ['week.js', /javascript/i], ['demo-data.js', /javascript/i], ['styles.css', /text\/css/i]]) {
+for (const [file, type] of [['app.js', /javascript/i], ['search.js', /javascript/i], ['store.js', /javascript/i], ['week.js', /javascript/i], ['photo.js', /javascript/i], ['demo-data.js', /javascript/i], ['styles.css', /text\/css/i]]) {
   check(`${file} loads`, async () => {
     const res = await get(new URL(file, base));
     expect(res.status === 200, `expected 200, got ${res.status}`);
@@ -90,7 +90,7 @@ check('the example config is not deployed', async () => {
 });
 
 const documents = `${firestoreOrigin}/v1/projects/${projectId}/databases/(default)/documents/`;
-for (const path of ['recipes', 'weeks', 'config/access']) {
+for (const path of ['recipes', 'weeks', 'photos', 'config/access']) {
   check(`Firestore refuses an anonymous read of ${path}`, async () => {
     const res = await get(documents + path + (path.includes('/') ? '' : '?pageSize=1'));
     const body = await res.text();

@@ -7,6 +7,7 @@ import {
   escapeHtml as esc,
 } from './search.js';
 import { MEALS, MEAL_NAMES, isFilled, mealItems, addToMeal, moveItem } from './week.js';
+import { photoMeta, photoSrc, thumbSrc, preparePhoto } from './photo.js';
 
 const app = document.getElementById('app');
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -18,6 +19,10 @@ const GROUP_ICON = { carb: 'bread', protein: 'egg', vegetable: 'carrot', fruit: 
 /* The home page shows every tag until there are more than this many (plus two). */
 const TAG_LIMIT = 30;
 const SAVE_FAILED = 'Could not save that. Check your connection and try again.';
+/* Full-size photos already fetched, by recipe id. Only the last few are kept. */
+const PHOTO_CACHE = 12;
+/* Stands in for a photo that has no thumbnail while the real one loads. */
+const BLANK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 const fmtLong = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric' });
 
 /* ---------- state ---------- */
@@ -35,6 +40,9 @@ let currentHash = location.hash;
 let navType = 'push';
 const scrollMemo = new Map();
 const drafts = new Map();      /* unsaved recipe form values, by recipe id or "new" */
+const photos = new Map();      /* recipe id -> { v, src } */
+let photoLoading = '';         /* "id:v" of the photo being fetched */
+const freshPhotoUi = () => ({ open: false, busy: false, error: '', confirm: false });
 const wake = { on: false, sentinel: null };
 const ui = {
   typed: '',
@@ -42,6 +50,7 @@ const ui = {
   submitted: false,
   formReady: false,
   justSaved: null,
+  photo: freshPhotoUi(),
   menu: { editDay: null, editAlso: false, editLunch: false, lunchDay: 0 },
 };
 const startIndex = window.navigation && navigation.currentEntry ? navigation.currentEntry.index : null;
@@ -58,6 +67,8 @@ const PATHS = {
   back: '<path d="M14.5 6l-6 6 6 6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  camera: '<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.2l1.3-2h6l1.3 2h2.2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5v-9z"/><circle cx="12" cy="13" r="3.4"/>',
+  image: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="8.5" cy="10" r="1.4"/><path d="M4.5 17.5l4.5-4.5 3.5 3.5 3-3 4 4"/>',
   pencil: '<path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19 4 20z"/><path d="M13.5 7l3.5 3.5"/>',
   people: '<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19c.4-3 2.6-5 5.5-5s5.1 2 5.5 5"/><path d="M15.5 5.8a3 3 0 0 1 0 5.4M17.5 14.4c1.7.8 2.8 2.4 3 4.6"/>',
   screen: '<circle cx="12" cy="12" r="3.5"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6L18 18M6 18l1.4-1.4M16.6 7.4L18 6"/>',
@@ -209,6 +220,7 @@ function handleRoute() {
   closeAdder();
   endDrag();
   if (prev.view === 'recipe' && (route.view !== 'recipe' || route.id !== prev.id)) setWake(false);
+  if (prev.view !== 'recipe' || route.view !== 'recipe' || route.id !== prev.id) ui.photo = freshPhotoUi();
   if (auth.status !== 'signedIn') return;
 
   const sameMenu = prev.view === 'menu' && route.view === 'menu';
@@ -270,6 +282,9 @@ function stopData() {
   byId = new Map();
   byNormTitle = new Map();
   drafts.clear();
+  photos.clear();
+  photoLoading = '';
+  ui.photo = freshPhotoUi();
   closeAdder();
   endDrag();
   setWake(false);
@@ -604,8 +619,11 @@ function peekHtml() {
 function card(r, lines, q) {
   const time = timeLabel(r.minutes);
   const tags = recipeTags(r).filter((t) => t.toLowerCase() !== 'quick');
+  const thumb = thumbSrc(r.photo);
   let h = '<li class="card"><article>' +
-    '<div class="card-top"><h3><a class="card-link" href="' + recipeHref(r.id) + '">' + esc(titleOf(r)) + '</a></h3>' +
+    '<div class="card-top">' +
+    (thumb ? '<img class="card-thumb" src="' + esc(thumb) + '" alt="" width="56" height="56" loading="lazy" decoding="async">' : '') +
+    '<h3><a class="card-link" href="' + recipeHref(r.id) + '">' + esc(titleOf(r)) + '</a></h3>' +
     '<div class="card-side">' + (r.quick === true ? quickBadge() : '') + addButton(r, true) + '</div></div>';
   if (time || tags.length) {
     h += '<p class="meta">' + (time ? timeHtml(time) : '') + (tags.length ? '<span>' + esc(tags.join(' \u00b7 ')) + '</span>' : '') + '</p>';
@@ -715,6 +733,7 @@ function renderRecipe() {
   const steps = groupLines(stepLines);
   const notes = typeof r.notes === 'string' ? r.notes.trim() : '';
   const editHref = recipeHref(r.id) + '/edit';
+  const photo = photoMeta(r.photo);
 
   let facts = '';
   if (time) facts += '<li>' + timeHtml(time, 18) + '</li>';
@@ -738,12 +757,21 @@ function renderRecipe() {
       '<li><a class="chip" href="' + searchHref(t) + '">' + esc(t) + '</a></li>').join('') + '</ul>';
   }
   h += '<div class="recipe-actions">' + addButton(r, false) +
-    '<a class="btn btn-ghost btn-sm" href="' + editHref + '" data-fk="edit">' + ico('pencil', 18) + 'Edit</a>';
+    '<a class="btn btn-ghost btn-sm" href="' + editHref + '" data-fk="edit">' + ico('pencil', 18) + 'Edit</a>' +
+    '<button type="button" class="btn btn-ghost btn-sm" data-action="photo-tools" data-fk="photo" aria-expanded="' + ui.photo.open +
+    '" aria-controls="photo-tools">' + ico('camera', 18) + (photo ? 'Change photo' : 'Add photo') + '</button>';
   if ('wakeLock' in navigator) {
     h += '<button type="button" class="btn btn-ghost btn-sm" data-action="wake" data-fk="wake" aria-pressed="' + wake.on + '">' +
       ico('screen', 18) + 'Keep screen on</button>';
   }
-  h += '</div></header>';
+  h += '</div>' + photoToolsHtml(photo) + '</header>';
+
+  if (photo) {
+    h += '<figure class="recipe-photo"><img id="recipe-photo" src="' + esc(photo.thumb || BLANK_IMAGE) + '" alt="Photo of ' + esc(titleOf(r)) +
+      '" width="' + photo.w + '" height="' + photo.h + '" decoding="async">' +
+      '<p class="photo-missing" id="photo-missing" hidden>The photo did not load. Check your connection.</p>' +
+      (photo.credit ? '<figcaption>Photo: ' + esc(photo.credit) + '</figcaption>' : '') + '</figure>';
+  }
 
   if (!ingredients.length && !steps.length) {
     h += '<div class="panel empty"><h2>No recipe written down yet</h2>' +
@@ -767,6 +795,119 @@ function renderRecipe() {
   }
   if (notes) h += '<section class="family-notes" aria-labelledby="h-notes"><h2 id="h-notes">Family notes</h2><p>' + esc(notes) + '</p></section>';
   app.innerHTML = h + '</article></div>';
+  if (photo) fillPhoto(r.id, photo);
+}
+
+/* ----- the recipe's photo ----- */
+
+/* A phone or tablet: somewhere "Take a photo" opens a camera, not a file window. */
+const hasCamera = () => navigator.maxTouchPoints > 0 || (!!window.matchMedia && matchMedia('(any-pointer: coarse)').matches);
+const redrawRecipe = () => { if (route.view === 'recipe') keepFocus(app, renderRecipe); };
+
+/* The controls under the recipe's buttons: take or choose a photo, or remove the one there. */
+function photoToolsHtml(photo) {
+  const p = ui.photo;
+  const off = p.busy ? ' disabled' : '';
+  let h = '<div class="photo-tools" id="photo-tools" role="group" aria-label="Photo"' + (p.open ? '' : ' hidden') + '>';
+  if (p.confirm && photo) {
+    h += '<p class="photo-q">Remove this photo? This cannot be undone.</p><div class="photo-btns">' +
+      '<button type="button" class="btn btn-danger btn-sm" data-action="photo-remove-yes" data-fk="photo-remove-yes"' + off + '>Yes, remove it</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-action="photo-remove-no" data-fk="photo-keep"' + off + '>Keep it</button></div>';
+  } else {
+    h += '<div class="photo-btns">';
+    if (hasCamera()) {
+      h += '<button type="button" class="btn btn-sm" data-action="photo-pick" data-input="photo-camera" data-fk="photo-camera"' + off + '>' +
+        ico('camera', 18) + 'Take a photo</button>';
+    }
+    h += '<button type="button" class="btn btn-line btn-sm" data-action="photo-pick" data-input="photo-file" data-fk="photo-file"' + off + '>' +
+      ico('image', 18) + 'Choose a photo</button>';
+    if (photo) {
+      h += '<button type="button" class="btn btn-ghost btn-sm" data-action="photo-remove-ask" data-fk="photo-remove"' + off + '>Remove photo</button>';
+    }
+    h += '</div>' +
+      /* The buttons above open these. capture asks a phone for its back camera. */
+      '<input class="vh" type="file" id="photo-camera" data-photo-input accept="image/*" capture="environment" tabindex="-1" aria-hidden="true">' +
+      '<input class="vh" type="file" id="photo-file" data-photo-input accept="image/*" tabindex="-1" aria-hidden="true">';
+  }
+  if (p.busy) h += '<p class="photo-status">' + (p.confirm ? 'Removing the photo' : 'Saving the photo') + '</p>';
+  h += '<p class="form-error" id="photo-error" role="alert"' + (p.error ? '' : ' hidden') + '>' + esc(p.error) + '</p>';
+  return h + '</div>';
+}
+
+function rememberPhoto(id, v, src) {
+  photos.delete(id);
+  photos.set(id, { v, src });
+  while (photos.size > PHOTO_CACHE) photos.delete(photos.keys().next().value);
+}
+
+/* Puts the full photo into the page: from memory when it was fetched before, otherwise
+   from the store. Until it arrives the thumbnail stands in. */
+function fillPhoto(id, meta) {
+  const img = $('#recipe-photo');
+  if (!img) return;
+  const hit = photos.get(id);
+  if (hit && hit.v === meta.v) { img.src = hit.src; return; }
+  const token = id + ':' + meta.v;
+  if (ui.photo.busy || photoLoading === token) return;
+  photoLoading = token;
+  const showing = () => route.view === 'recipe' && route.id === id;
+  store.getPhoto(id).then((doc) => {
+    const src = photoSrc(doc);
+    if (!src) throw new Error('no photo stored');
+    rememberPhoto(id, meta.v, src);
+    const now = showing() ? $('#recipe-photo') : null;
+    if (now) now.src = src;
+  }).catch(() => {
+    const missing = showing() ? $('#photo-missing') : null;
+    if (missing) missing.hidden = false;
+  }).finally(() => {
+    if (photoLoading === token) photoLoading = '';
+  });
+}
+
+async function addPhoto(file) {
+  const id = route.id;
+  if (!file || ui.photo.busy || route.view !== 'recipe') return;
+  ui.photo = { open: true, busy: true, error: '', confirm: false };
+  redrawRecipe();
+  let failed = '';
+  try {
+    const photo = await preparePhoto(file);
+    const meta = await store.savePhoto(id, photo);
+    rememberPhoto(id, meta.v, photoSrc(photo));
+  } catch (err) {
+    failed = err && err.code === 'not-image'
+      ? 'That file is not a photo this browser can read. Try a JPEG or PNG.'
+      : 'Could not save the photo. Check your connection and try again.';
+  }
+  const here = route.view === 'recipe' && route.id === id;
+  if (!here) { toast(failed || 'Photo saved'); return; }
+  ui.photo = failed ? { open: true, busy: false, error: failed, confirm: false } : freshPhotoUi();
+  redrawRecipe();
+  if (failed) { focusKey('photo-file'); return; }
+  toast('Photo saved');
+  focusKey('photo');
+}
+
+async function removePhoto() {
+  const id = route.id;
+  if (ui.photo.busy || route.view !== 'recipe') return;
+  ui.photo = { open: true, busy: true, error: '', confirm: true };
+  redrawRecipe();
+  let failed = '';
+  try {
+    await store.deletePhoto(id);
+    photos.delete(id);
+  } catch (err) {
+    failed = 'Could not remove the photo. Check your connection and try again.';
+  }
+  const here = route.view === 'recipe' && route.id === id;
+  if (!here) { toast(failed || 'Photo removed'); return; }
+  ui.photo = failed ? { open: true, busy: false, error: failed, confirm: true } : freshPhotoUi();
+  redrawRecipe();
+  if (failed) { focusKey('photo-keep'); return; }
+  toast('Photo removed');
+  focusKey('photo');
 }
 
 async function setWake(on) {
@@ -1522,6 +1663,27 @@ const actions = {
   },
   'delete-yes': (btn) => deleteRecipe(btn),
 
+  'photo-tools': () => {
+    if (ui.photo.busy) return;
+    ui.photo = { ...freshPhotoUi(), open: !ui.photo.open };
+    redrawRecipe();
+  },
+  'photo-pick': (btn) => {
+    const input = document.getElementById(btn.dataset.input);
+    if (input) input.click();
+  },
+  'photo-remove-ask': () => {
+    ui.photo = { ...ui.photo, confirm: true, error: '' };
+    redrawRecipe();
+    focusKey('photo-keep');
+  },
+  'photo-remove-no': () => {
+    ui.photo = { ...ui.photo, confirm: false, error: '' };
+    redrawRecipe();
+    focusKey('photo-remove');
+  },
+  'photo-remove-yes': () => removePhoto(),
+
   'add-to-menu': (btn) => openAdder(btn),
   'adder-close': () => closeAdder(),
   'adder-day': (btn) => addFromAdder(Number(btn.dataset.day)),
@@ -1696,6 +1858,12 @@ app.addEventListener('input', (e) => {
 
 app.addEventListener('change', (e) => {
   const t = e.target;
+  if (t.hasAttribute('data-photo-input')) {
+    const file = t.files && t.files[0];
+    t.value = '';
+    addPhoto(file);
+    return;
+  }
   if (t.name === 'lunch-day') {
     ui.menu.lunchDay = Number(t.value);
     renderLunch();
@@ -1713,6 +1881,10 @@ document.addEventListener('keydown', (e) => {
   else if (t.closest('[data-form="also"]')) actions['cancel-also']();
   else if (t.closest('[data-form="lunch"]')) actions['cancel-lunch']();
   else if (t.closest('#delete-confirm')) actions['delete-no']();
+  else if (t.closest('#photo-tools') && !ui.photo.busy) {
+    if (ui.photo.confirm) actions['photo-remove-no']();
+    else { ui.photo = freshPhotoUi(); redrawRecipe(); focusKey('photo'); }
+  }
 });
 
 /* ---------- start ---------- */

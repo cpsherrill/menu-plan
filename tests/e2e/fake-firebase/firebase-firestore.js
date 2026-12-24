@@ -25,7 +25,7 @@ function allowed(path) {
   if (!onList) return { read: false, write: false };
   const top = path.split('/')[0];
   if (top === 'config') return { read: true, write: false };
-  if (top === 'recipes' || top === 'weeks') return { read: true, write: true };
+  if (top === 'recipes' || top === 'weeks' || top === 'photos') return { read: true, write: true };
   return { read: false, write: false };
 }
 
@@ -151,4 +151,41 @@ export function updateDoc(ref, data) {
 }
 export function deleteDoc(ref) {
   return write('delete', ref, null, () => { delete state().docs[ref.path]; });
+}
+
+/* A batch: every write lands or none does. Each one is logged as the write it is. */
+export function writeBatch() {
+  const ops = [];
+  const batch = {
+    set(ref, data) { ops.push({ op: 'set', ref, data }); return batch; },
+    update(ref, data) { ops.push({ op: 'update', ref, data }); return batch; },
+    delete(ref) { ops.push({ op: 'delete', ref, data: null }); return batch; },
+    commit() {
+      const s = state();
+      for (const { op, ref, data } of ops) {
+        for (const value of Object.values(data || {})) {
+          if (value === undefined) return Promise.reject(new Error('Unsupported field value: undefined'));
+        }
+        s.log.push({ op, path: ref.path, ...(data ? { data: stamped(data) } : {}) });
+      }
+      if (ops.some(({ ref }) => !allowed(ref.path).write)) return Promise.reject(denied());
+      if (s.writeMode === 'fail') return Promise.reject(unavailable());
+      const missing = ops.find(({ op, ref }) => op === 'update' && s.docs[ref.path] === undefined);
+      if (missing) {
+        const err = new Error('No document to update');
+        err.code = 'not-found';
+        return Promise.reject(err);
+      }
+      for (const { op, ref, data } of ops) {
+        if (op === 'set') s.docs[ref.path] = stamped(data);
+        else if (op === 'update') s.docs[ref.path] = { ...s.docs[ref.path], ...stamped(data) };
+        else delete s.docs[ref.path];
+      }
+      for (const { ref } of ops) notify(ref.path);
+      if (s.writeMode === 'hang') return new Promise(() => {});
+      if (s.writeMode === 'late-fail') return new Promise((resolve, reject) => { s.failLater.push(() => reject(unavailable())); });
+      return Promise.resolve();
+    },
+  };
+  return batch;
 }
