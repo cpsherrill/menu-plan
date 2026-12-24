@@ -30,6 +30,7 @@ const fmtLong = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric'
 let store = null;
 let auth = { status: 'loading', user: null };
 let recipes = null;            /* null until the first snapshot arrives */
+let sides = null;              /* things with no recipe, like pears: stored with the recipes, as kind 'side' */
 let recipesError = false;
 let byId = new Map();
 let byNormTitle = new Map();
@@ -51,6 +52,7 @@ const ui = {
   formReady: false,
   justSaved: null,
   photo: freshPhotoUi(),
+  editSide: null,
   menu: { editDay: null, editAlso: false, editLunch: false, lunchDay: 0 },
 };
 const startIndex = window.navigation && navigation.currentEntry ? navigation.currentEntry.index : null;
@@ -95,6 +97,7 @@ function list(v) {
   if (typeof v === 'string') return v.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   return [];
 }
+const isSide = (r) => !!r && r.kind === 'side';
 const titleOf = (r) => r.title || 'Untitled recipe';
 const recipeHref = (id) => '#/recipe/' + encodeURIComponent(id);
 const searchHref = (q) => '#/search/' + encodeURIComponent(q);
@@ -192,6 +195,7 @@ function parseRoute() {
     const id = dec(parts[1]);
     return parts[2] === 'edit' ? { view: 'form', id } : { view: 'recipe', id };
   }
+  if (head === 'sides') return { view: 'sides' };
   if (head === 'menu') {
     const day = parts[1] ? parseDay(dec(parts[1])) : null;
     return { view: 'menu', weekId: day ? weekIdOf(day) : weekIdOf() };
@@ -228,6 +232,7 @@ function handleRoute() {
   const keepKey = sameMenu && active ? active.getAttribute('data-fk') : null;
   if (!sameMenu || prev.weekId !== route.weekId) resetMenuUi();
   if (route.view !== 'find') ui.showAllTags = false;
+  ui.editSide = null;
   ui.formReady = false;
   renderRoute();
 
@@ -252,14 +257,15 @@ function focusAfterRoute(keepKey) {
 
 function renderRoute() {
   $$('[data-nav]').forEach((a) => {
-    const on = a.getAttribute('data-nav') === (route.view === 'menu' ? 'menu' : 'recipes');
+    const on = a.getAttribute('data-nav') === (route.view === 'menu' || route.view === 'sides' ? route.view : 'recipes');
     a.classList.toggle('is-active', on);
-    const exact = on && ((route.view === 'find' && route.mode === 'home') || (route.view === 'menu' && route.weekId === weekIdOf()));
+    const exact = on && ((route.view === 'find' && route.mode === 'home') || route.view === 'sides' || (route.view === 'menu' && route.weekId === weekIdOf()));
     if (exact) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   if (route.view === 'find') renderFind();
   else if (route.view === 'recipe') renderRecipe();
   else if (route.view === 'form') renderForm();
+  else if (route.view === 'sides') renderSides();
   else renderMenu();
 }
 
@@ -279,6 +285,7 @@ function stopData() {
   weeks.forEach((w) => { if (w.unsub) w.unsub(); });
   weeks.clear();
   recipes = null;
+  sides = null;
   byId = new Map();
   byNormTitle = new Map();
   drafts.clear();
@@ -291,14 +298,16 @@ function stopData() {
 }
 
 function onRecipes(items) {
-  recipes = (Array.isArray(items) ? items : [])
+  const all = (Array.isArray(items) ? items : [])
     .filter((r) => r && typeof r === 'object' && r.id)
     .map((r) => ({ ...r, title: str(r.title) }))
     .sort(byTitle);
   recipesError = false;
-  byId = new Map(recipes.map((r) => [r.id, r]));
+  recipes = all.filter((r) => !isSide(r));
+  sides = all.filter(isSide);
+  byId = new Map(all.map((r) => [r.id, r]));
   byNormTitle = new Map();
-  for (const r of recipes) {
+  for (const r of [...recipes, ...sides]) {
     const key = normalize(r.title);
     if (key && !byNormTitle.has(key)) byNormTitle.set(key, r);
   }
@@ -312,6 +321,8 @@ function onRecipes(items) {
     keepFocus(app, renderRecipe);
   } else if (route.view === 'form') {
     if (!ui.formReady) renderForm();
+  } else if (route.view === 'sides') {
+    if ($('#sides-list')) renderSideList(); else renderSides();
   } else if (route.view === 'menu') {
     fillTitleList();
     if (ui.menu.editDay === null && $('#menu-days')) renderDays();
@@ -400,9 +411,9 @@ function resolveItem(item) {
   const recipe = item && item.recipeId ? byId.get(item.recipeId) || null : null;
   return { recipe, title: recipe ? titleOf(recipe) : (item && item.text) || '' };
 }
-const itemHtml = (x) => (x.recipe ? '<a href="' + recipeHref(x.recipe.id) + '">' + esc(x.title) + '</a>' : esc(x.title));
+const itemHtml = (x) => (x.recipe && !isSide(x.recipe) ? '<a href="' + recipeHref(x.recipe.id) + '">' + esc(x.title) + '</a>' : esc(x.title));
 
-/* Typed text becomes a link to a recipe when it is exactly a recipe title. */
+/* Typed text becomes a link to a recipe, or a side, when it is exactly its title. */
 function toItem(text) {
   const t = String(text || '').trim();
   if (!t) return null;
@@ -606,7 +617,7 @@ function peekHtml() {
   const w = weekEntry(id);
   if (!w.loaded) return '<p class="quiet">Loading the menu</p>';
   const wk = w.data;
-  const planned = wk && wk.days.some((d) => resolveItem(d.dinner).title);
+  const planned = wk && wk.days.some((d) => mealItems(d, 'dinner').some((x) => resolveItem(x).title));
   if (!planned) return '<p class="quiet">Nothing planned yet. <a href="#/menu">Plan this week</a></p>';
   const today = (new Date().getDay() + 6) % 7;
   const rows = [];
@@ -712,7 +723,7 @@ function notFoundHtml() {
 function renderRecipe() {
   if (recipes === null) { app.innerHTML = loadingHtml(); return; }
   const r = byId.get(route.id);
-  if (!r) {
+  if (!r || isSide(r)) {
     document.title = 'Menu Plan';
     app.innerHTML = ui.justSaved === route.id ? loadingHtml() : notFoundHtml();
     return;
@@ -1005,7 +1016,7 @@ function areaField(name, label, value, opts = {}) {
 function renderForm() {
   if (recipes === null) { app.innerHTML = loadingHtml(); return; }
   const editing = route.id != null;
-  const r = editing ? byId.get(route.id) : null;
+  const r = editing && !isSide(byId.get(route.id)) ? byId.get(route.id) : null;
   if (editing && !r) { document.title = 'Menu Plan'; app.innerHTML = notFoundHtml(); return; }
   document.title = (editing ? 'Edit ' + titleOf(r) : 'Add a recipe') + ', Menu Plan';
   const draft = drafts.get(formKey());
@@ -1147,6 +1158,124 @@ async function deleteRecipe(btn) {
   }
 }
 
+/* ---------- sides: things for the menu that need no recipe ---------- */
+
+function renderSides() {
+  document.title = 'Sides, Menu Plan';
+  const head = '<div class="wrap"><header class="page-head"><h1>Sides</h1><p>Pears, tortillas, chips: things for the menu that need no recipe.</p></header>';
+  if (sides === null) {
+    app.innerHTML = head + (recipesError
+      ? '<div class="panel empty"><h2>The sides did not load</h2><p>Check your connection, then reload the page.</p></div>'
+      : loadingHtml()) + '</div>';
+    return;
+  }
+  app.innerHTML = head +
+    '<form class="side-form" data-form="side-new" novalidate><div class="field"><label for="side-new">Add sides</label>' +
+    '<div class="side-row"><input class="input" id="side-new" name="names" type="text" autocomplete="off" enterkeyhint="done" aria-describedby="side-new-hint">' +
+    '<button type="submit" class="btn">Add</button></div>' +
+    '<p class="hint" id="side-new-hint">Separate with commas to add a few at once.</p></div>' +
+    '<p class="form-error" data-error role="alert" hidden></p></form>' +
+    '<div id="sides-list"></div></div>';
+  renderSideList();
+}
+
+function renderSideList() {
+  const el = $('#sides-list');
+  if (!el || sides === null) return;
+  /* Leave a half-typed name alone, unless that side is gone. */
+  if (ui.editSide && $('[data-form="side"]', el) && isSide(byId.get(ui.editSide))) return;
+  const html = sides.length
+    ? '<ul class="side-list" role="list" aria-label="Sides">' + sides.map((s) => {
+      const name = esc(titleOf(s));
+      if (s.id === ui.editSide) {
+        return '<li class="side is-editing"><form class="side-form" data-form="side" data-id="' + esc(s.id) + '" novalidate>' +
+          '<div class="field"><label for="side-name">Name</label>' +
+          '<input class="input" id="side-name" name="name" type="text" value="' + name + '" autocomplete="off"></div>' +
+          '<p class="form-error" data-error role="alert" hidden></p>' +
+          '<div class="form-actions"><button type="submit" class="btn btn-sm">Save</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="cancel-side">Cancel</button>' +
+          '<button type="button" class="btn btn-danger-line btn-sm" data-action="delete-side">Delete</button></div></form></li>';
+      }
+      return '<li class="side"><span class="side-name">' + name + '</span>' +
+        '<button type="button" class="icon-btn" data-action="edit-side" data-id="' + esc(s.id) + '" data-fk="side-' + esc(s.id) + '" aria-label="Edit ' + name + '">' + ico('pencil', 20) + '</button>' +
+        addButton(s, true) + '</li>';
+    }).join('') + '</ul>'
+    : '<div class="panel empty"><h2>No sides yet</h2><p>Add the things you put on the menu again and again.</p></div>';
+  keepFocus(el, () => { el.innerHTML = html; });
+}
+
+function closeSide(id) {
+  ui.editSide = null;
+  renderSideList();
+  focusKey('side-' + id);
+}
+
+async function addSides(form) {
+  const input = form.elements.names;
+  const error = $('[data-error]', form);
+  const seen = new Set();
+  const names = [];
+  const known = [];
+  for (const name of input.value.split(',').map((s) => s.trim()).filter(Boolean)) {
+    const key = normalize(name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (key && byNormTitle.has(key)) known.push(titleOf(byNormTitle.get(key))); else names.push(name);
+  }
+  showError(error, !names.length && !known.length ? 'Type a name first.' : known.length ? 'Already in your sides or recipes: ' + joinNames(known) + '.' : '');
+  if (!names.length) { input.focus(); return; }
+  setBusy(form, true);
+  const results = await Promise.allSettled(names.map((title) =>
+    store.saveRecipe({ kind: 'side', title, tags: [], ingredients: [], steps: [], origin: 'app', legacy: null })));
+  const failed = names.filter((_, i) => results[i].status === 'rejected');
+  const added = names.filter((_, i) => results[i].status !== 'rejected');
+  if (added.length) toast('Added ' + joinNames(added));
+  if (!form.isConnected) return;
+  setBusy(form, false);
+  input.value = failed.join(', ');
+  if (failed.length) showError(error, SAVE_FAILED);
+  input.focus();
+}
+
+async function saveSide(form) {
+  const id = form.dataset.id;
+  const title = form.elements.name.value.trim();
+  const error = $('[data-error]', form);
+  const same = byNormTitle.get(normalize(title));
+  const problem = !title ? 'Type a name first.' : same && same.id !== id ? 'Already in your sides or recipes: ' + titleOf(same) + '.' : '';
+  showError(error, problem);
+  if (problem) { form.elements.name.focus(); return; }
+  setBusy(form, true);
+  try {
+    await store.saveRecipe({ id, title });
+  } catch (err) {
+    setBusy(form, false);
+    showError(error, SAVE_FAILED);
+    return;
+  }
+  if (ui.editSide === id) closeSide(id);
+}
+
+/* Days that already have it keep its name, as plain words. */
+async function deleteSide(form) {
+  const id = form.dataset.id;
+  const name = titleOf(byId.get(id) || {});
+  setBusy(form, true);
+  try {
+    await store.deleteRecipe(id);
+  } catch (err) {
+    setBusy(form, false);
+    showError($('[data-error]', form), 'Could not delete it. Check your connection and try again.');
+    return;
+  }
+  toast('Deleted ' + name);
+  if (route.view !== 'sides') return;
+  if (ui.editSide === id) ui.editSide = null;
+  renderSideList();
+  const input = $('#side-new');
+  if (input) input.focus();
+}
+
 /* ---------- menu ---------- */
 
 /* One thing on the menu. On the menu page it can be dragged to another day. */
@@ -1172,7 +1301,7 @@ function dayInner(day, i, weekId, full) {
   if (weekId === weekIdOf() && i === (new Date().getDay() + 6) % 7) h += '<p class="tonight">Tonight</p>';
   h += din
     ? '<p class="dish">' + label + menuItem(din, 'dinner', full) + '</p>'
-    : '<p class="dish is-empty">' + label + (others.length ? 'No dinner planned' : 'Nothing planned') + '</p>';
+    : '<p class="dish is-empty">' + label + (sides.length ? 'No main dish yet' : others.length ? 'No dinner planned' : 'Nothing planned') + '</p>';
   if (sides.length) h += '<p class="sides">with ' + sides.map((x) => menuItem(x, 'dinner', full)).join(', ') + '</p>';
   if (full && din && din.recipe) {
     const time = timeLabel(din.recipe.minutes);
@@ -1263,7 +1392,7 @@ function renderDays() {
 }
 function dinnerHint(text) {
   const item = toItem(text);
-  if (item && item.recipeId) return 'Matches a recipe. It will be linked.';
+  if (item && item.recipeId) return isSide(byId.get(item.recipeId)) ? 'On your sides list.' : 'Matches a recipe. It will be linked.';
   return 'Pick a recipe by name, or type anything.';
 }
 
@@ -1484,7 +1613,7 @@ async function addFromAdder(i) {
   if (!r || !w || !base || !base.days[i]) return;
   const where = DAYS[i] + ' ' + adder.meal + (adder.week === 'next' ? ', next week' : '');
   const next = structuredClone(base);
-  if (!addToMeal(next.days[i], adder.meal, { recipeId: r.id, text: titleOf(r) })) {
+  if (!addToMeal(next.days[i], adder.meal, { recipeId: r.id, text: titleOf(r) }, { side: isSide(r) })) {
     closeAdder();
     toast('Already on ' + where);
     return;
@@ -1590,7 +1719,7 @@ document.addEventListener('drop', (e) => {
   const to = Number(li.dataset.day);
   const title = resolveItem(moved.item).title;
   commitWeek((wk) => {
-    moveItem(wk.days, { day: moved.day, meal: moved.meal }, { day: to, meal: moved.meal }, moved.item);
+    moveItem(wk.days, { day: moved.day, meal: moved.meal }, { day: to, meal: moved.meal }, moved.item, { side: isSide(byId.get(moved.item.recipeId)) });
   }, {
     instant: () => { renderDays(); announce(title + ' moved to ' + DAYS[to]); },
   });
@@ -1688,6 +1817,18 @@ const actions = {
   'adder-close': () => closeAdder(),
   'adder-day': (btn) => addFromAdder(Number(btn.dataset.day)),
 
+  'edit-side': (btn) => {
+    const id = btn.dataset.id;
+    ui.editSide = null;
+    renderSideList(); /* closes any other side being edited */
+    ui.editSide = id;
+    renderSideList();
+    const input = $('#side-name');
+    if (input) { input.focus(); input.select(); }
+  },
+  'cancel-side': () => closeSide(ui.editSide),
+  'delete-side': (btn) => deleteSide(btn.form),
+
   'edit-day': (btn) => openDay(Number(btn.dataset.day)),
   'cancel-day': () => closeDay(ui.menu.editDay),
   'edit-also': () => {
@@ -1749,6 +1890,8 @@ const forms = {
     if (!finePointer()) input.blur();
   },
   recipe: (form) => submitRecipe(form),
+  'side-new': (form) => addSides(form),
+  side: (form) => saveSide(form),
   day: (form) => {
     const i = Number(form.dataset.day);
     const dinner = toItem(form.elements.dinner.value) || { recipeId: null, text: '' };
@@ -1878,6 +2021,7 @@ document.addEventListener('keydown', (e) => {
   const t = e.target instanceof Element ? e.target : null;
   if (!t) return;
   if (t.closest('[data-form="day"]')) closeDay(ui.menu.editDay);
+  else if (t.closest('[data-form="side"]')) closeSide(ui.editSide);
   else if (t.closest('[data-form="also"]')) actions['cancel-also']();
   else if (t.closest('[data-form="lunch"]')) actions['cancel-lunch']();
   else if (t.closest('#delete-confirm')) actions['delete-no']();

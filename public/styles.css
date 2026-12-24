@@ -399,6 +399,18 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-weight: 700; font-s
 .confirm { background: #FBE6E0; border-radius: 18px; padding: 16px; display: grid; gap: 12px; }
 .confirm p { font-weight: 700; }
 
+/* ---------- sides ---------- */
+.side-form { display: grid; gap: 12px; }
+.side-row { display: flex; gap: 10px; }
+.side-row .input { flex: 1; min-width: 0; }
+.side-list { margin-top: 20px; background: var(--paper); border: 1px solid var(--line); border-radius: 22px; padding: 6px 18px; }
+.side { display: flex; align-items: center; gap: 8px; min-height: 60px; padding: 8px 0; }
+.side + .side { border-top: 1px solid var(--line); }
+.side .side-form { flex: 1; min-width: 0; padding: 6px 0; }
+.side .add-btn { margin: 0; }
+.side-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; font-size: 18px; }
+#sides-list > .panel { margin-top: 20px; }
+
 /* ---------- menu ---------- */
 .page-head { padding: 20px 0 18px; }
 .page-head h1 { font-size: clamp(30px, 5.4vw, 42px); }

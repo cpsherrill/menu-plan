@@ -345,6 +345,13 @@ export const recipes = [
     origin: 'app',
     legacy: null,
   },
+
+  /* Sides: a name, and no recipe. */
+  { id: 'demo-side-apples', kind: 'side', title: 'Apples', tags: [], ingredients: [], steps: [], origin: 'app', legacy: null },
+  { id: 'demo-side-kiwi', kind: 'side', title: 'Kiwi', tags: [], ingredients: [], steps: [], origin: 'app', legacy: null },
+  { id: 'demo-side-pears', kind: 'side', title: 'Pears', tags: [], ingredients: [], steps: [], origin: 'app', legacy: null },
+  { id: 'demo-side-potato-chips', kind: 'side', title: 'Potato chips', tags: [], ingredients: [], steps: [], origin: 'app', legacy: null },
+  { id: 'demo-side-tortillas', kind: 'side', title: 'Tortillas', tags: [], ingredients: [], steps: [], origin: 'app', legacy: null },
 ];
 
 /* One sample week, Monday first. The demo store files it under the current week. */

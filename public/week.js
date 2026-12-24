@@ -25,13 +25,14 @@ export function mealItems(day, meal) {
 }
 
 /* Adds an item to a meal. The first thing added to dinner is the main dish, the rest
-   are sides. Returns false, changing nothing, when it is already there. */
-export function addToMeal(day, meal, item) {
+   are sides. With `side`, it is never the main dish, even when dinner is empty.
+   Returns false, changing nothing, when it is already there. */
+export function addToMeal(day, meal, item, { side = false } = {}) {
   if (!day || !MEALS.includes(meal) || !isFilled(item)) return false;
   if (mealItems(day, meal).some((x) => sameItem(x, item))) return false;
   const copy = { recipeId: item.recipeId || null, text: item.text || '' };
   if (meal !== 'dinner') day[meal] = [...listOf(day[meal]), copy];
-  else if (!isFilled(day.dinner)) day.dinner = copy;
+  else if (!side && !isFilled(day.dinner)) day.dinner = copy;
   else day.sides = [...listOf(day.sides), copy];
   return true;
 }
@@ -58,8 +59,8 @@ export function removeFromMeal(day, meal, item) {
    index into `days`. Returns false, changing nothing, when there is nothing to move.
    A main dish moved to another day's dinner takes its sides along and trades places
    with whatever dinner was there, so two days can be swapped in one move. Anything
-   else moves alone and joins the end of the meal it lands in. */
-export function moveItem(days, from, to, item) {
+   else moves alone and joins the end of the meal it lands in, as addToMeal would. */
+export function moveItem(days, from, to, item, { side = false } = {}) {
   if (!Array.isArray(days) || !from || !to) return false;
   const source = days[from.day];
   const target = days[to.day];
@@ -76,6 +77,6 @@ export function moveItem(days, from, to, item) {
   }
   const moved = removeFromMeal(source, from.meal, item);
   if (!moved) return false;
-  addToMeal(target, to.meal, moved); /* already there: the two become one */
+  addToMeal(target, to.meal, moved, { side }); /* already there: the two become one */
   return true;
 }

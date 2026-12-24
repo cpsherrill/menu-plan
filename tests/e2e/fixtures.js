@@ -43,6 +43,7 @@ export const ROUTES = [
   { name: 'recipe that does not exist', hash: '#/recipe/no-such-recipe', h1: 'That recipe is not in the box', title: 'Menu Plan' },
   { name: 'edit recipe', hash: '#/recipe/demo-three-bean-chili/edit', h1: 'Edit recipe', title: 'Edit Three bean chili, Menu Plan' },
   { name: 'new recipe', hash: '#/new', h1: 'Add a recipe', title: 'Add a recipe, Menu Plan' },
+  { name: 'sides', hash: '#/sides', h1: 'Sides', title: 'Sides, Menu Plan' },
   { name: 'menu', hash: '#/menu', h1: "This week's menu", title: 'Menu, Menu Plan' },
   { name: 'menu for next week', hash: '#/menu/' + NEXT_WEEK, h1: "Next week's menu", title: 'Menu, week of May 18, Menu Plan' },
   { name: 'menu for last week', hash: '#/menu/' + LAST_WEEK, h1: "Last week's menu", title: 'Menu, week of May 4, Menu Plan' },

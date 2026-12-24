@@ -274,3 +274,24 @@ describe('moveItem', () => {
     }
   });
 });
+
+describe('things that are only ever sides', () => {
+  const pears = recipe('pears');
+
+  test('one added to an empty dinner leaves room for the main dish', () => {
+    const day = emptyDay();
+    assert.equal(addToMeal(day, 'dinner', pears, { side: true }), true);
+    assert.equal(day.dinner.recipeId, null);
+    addToMeal(day, 'dinner', recipe('tacos'));
+    assert.equal(day.dinner.recipeId, 'tacos');
+    assert.deepEqual(day.sides.map((x) => x.recipeId), ['pears']);
+  });
+
+  test('one moved to an empty dinner is still a side', () => {
+    const days = emptyWeek();
+    days[0] = { ...emptyDay(), dinner: recipe('tacos'), sides: [pears] };
+    assert.equal(moveItem(days, { day: 0, meal: 'dinner' }, { day: 1, meal: 'dinner' }, pears, { side: true }), true);
+    assert.equal(days[1].dinner.recipeId, null);
+    assert.deepEqual(days[1].sides.map((x) => x.recipeId), ['pears']);
+  });
+});

@@ -10,6 +10,7 @@ It is a static web app (hand-written HTML, CSS, and JavaScript, no build step) o
 
 - **Search.** Title matches first, then tag matches, then recipes that contain the ingredient. Singular and plural match each other, accents are ignored, and results appear as you type.
 - **Recipes.** Title, tags, time, servings, source, ingredients, steps, and family notes. Add, edit, and delete. A line ending in a colon ("Sauce:") becomes a sub-heading.
+- **Sides.** Pears, tortillas, chips: a list of things with no recipe, added to the menu, moved and renamed like recipes are.
 - **Photos.** One photo per recipe, taken with the phone's camera or chosen from its library, shown on the recipe and as a small square in the lists. Photos are scaled down in the browser and kept in Firestore itself, so the free plan is enough and there is no file storage to set up.
 - **Weekly menu.** Dinners and sides for each day, plus breakfast and lunch when you want them, linked to recipes or written as plain text. The plus on any recipe puts it on a day and meal of this week or next, and anything on the menu can be dragged to another day.
 - **School lunches.** Options in groups (carb, protein, vegetable, fruit), with one pick per group for each school day.
@@ -39,6 +40,7 @@ Then open http://localhost:8000/?demo. Demo mode runs on sample data in memory a
 | Path | Holds |
 |---|---|
 | `recipes/{id}` | `title`, `tags[]`, `quick`, `minutes`, `servings`, `source`, `sourceUrl`, `ingredients[]`, `steps[]`, `notes`, `origin`, `legacy`, `createdAt`, `updatedAt`, and `photo` when it has one: a summary with `w`, `h`, a version `v`, a small `thumb` and an optional `credit` |
+| `recipes/{id}` with `kind: 'side'` | A side: `title`, and none of the recipe details. The menu links to it by id, as it does to a recipe |
 | `photos/{recipeId}` | The photo itself: `data` (base64 text, at most 950,000 characters), `type`, `w`, `h`, `updatedAt` |
 | `weeks/{YYYY-MM-DD}` | Keyed by the week's Monday: `days[7]` (each a `dinner`, `sides[]`, `breakfast[]` and `lunch[]`), `also[]`, and `lunch` (`categories[]` and `picks`) |
 | `config/access` | `emails[]`, the sign-in list |
