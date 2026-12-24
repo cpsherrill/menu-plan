@@ -304,7 +304,7 @@ export class App {
   /* ----- lunches ----- */
 
   lunchDay(name) {
-    return this.lunch.getByRole('radio', { name: new RegExp('^' + name + '(, all picked)?$') });
+    return this.lunch.getByRole('radio', { name: new RegExp('^' + name + '(, all picked|, school lunch)?$') });
   }
 
   lunchGroup(name) {

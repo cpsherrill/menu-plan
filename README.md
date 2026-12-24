@@ -13,7 +13,7 @@ It is a static web app (hand-written HTML, CSS, and JavaScript, no build step) o
 - **Staples.** Pears, tortillas, crackers and cheese: things with no recipe, browsed by food group (carb, fruit, vegetable, protein). One can be in several groups and carry tags, and goes on the menu just as a recipe does.
 - **Photos.** One photo per recipe, taken with the phone's camera or chosen from its library, shown on the recipe and as a small square in the lists. Photos are scaled down in the browser and kept in Firestore itself, so the free plan is enough and there is no file storage to set up.
 - **Weekly menu.** Dinner for each day, plus breakfast and lunch when you want them. A meal is a plain list of things: recipes, which open when clicked, staples, or any words. The plus on any recipe puts it on a day and meal of this week or next, and anything on the menu can be dragged to another day, or to the trash that appears while dragging.
-- **School lunches.** Options in groups (carb, protein, vegetable, fruit), with one pick per group for each school day.
+- **School lunches.** Options in groups (carb, protein, vegetable, fruit), with one pick per group for each school day. On a day the school's own lunch is eaten, a note of what it is ("Pizza") stands in for packing one.
 - **Phone and desktop.** Works offline once it has loaded, for the grocery store.
 
 ## Try it
@@ -42,7 +42,7 @@ Then open http://localhost:8000/?demo. Demo mode runs on sample data in memory a
 | `recipes/{id}` | `title`, `tags[]`, `quick`, `minutes`, `servings`, `source`, `sourceUrl`, `ingredients[]`, `steps[]`, `notes`, `origin`, `legacy`, `createdAt`, `updatedAt`, and `photo` when it has one: a summary with `w`, `h`, a version `v`, a small `thumb` and an optional `credit` |
 | `recipes/{id}` with `kind: 'staple'` | A staple: `title`, `groups[]` (any of `Carb`, `Fruit`, `Vegetable`, `Protein`) and `tags[]`. The menu links to it by id, as it does to a recipe |
 | `photos/{recipeId}` | The photo itself: `data` (base64 text, at most 950,000 characters), `type`, `w`, `h`, `updatedAt` |
-| `weeks/{YYYY-MM-DD}` | Keyed by the week's Monday: `days[7]` (each a `dinner`, `sides[]`, `breakfast[]` and `lunch[]`; the first dinner item is stored in `dinner` and the rest in `sides`, though the app treats them alike), `also[]`, and `lunch` (`categories[]` and `picks`) |
+| `weeks/{YYYY-MM-DD}` | Keyed by the week's Monday: `days[7]` (each a `dinner`, `sides[]`, `breakfast[]` and `lunch[]`; the first dinner item is stored in `dinner` and the rest in `sides`, though the app treats them alike), `also[]`, and `lunch` (`categories[]`, `picks`, and `school`: a note for each day the school's lunch is eaten) |
 | `config/access` | `emails[]`, the sign-in list |
 
 ## Layout

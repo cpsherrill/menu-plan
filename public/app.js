@@ -213,6 +213,7 @@ function resetMenuUi() {
     editDay: null,
     editAlso: false,
     editLunch: false,
+    addLunch: false,
     lunchDay: route.view === 'menu' && route.weekId === weekIdOf() && today < 5 ? today : 0,
   };
 }
@@ -361,7 +362,12 @@ function normWeek(data) {
       if (Object.keys(kept).length) picks[day] = kept;
     }
   }
-  return { days, also: list(d.also), lunch: { categories: normCategories(lunch.categories), picks } };
+  /* Days the school's own lunch is eaten, and what it is. */
+  const school = {};
+  for (const [day, note] of Object.entries(lunch.school && typeof lunch.school === 'object' ? lunch.school : {})) {
+    if (/^[0-4]$/.test(day) && str(note)) school[day] = str(note);
+  }
+  return { days, also: list(d.also), lunch: { categories: normCategories(lunch.categories), picks, school } };
 }
 
 const saveWeek = (id, week) => store.saveWeek(id, { ...week, days: week.days.map(dayToStored) });
@@ -1501,19 +1507,38 @@ function renderLunch() {
   const day = ui.menu.lunchDay;
   const picks = wk.lunch.picks[String(day)] || {};
   const fillable = cats.filter((c) => c.options.length || picks[c.name]);
+  const schoolOn = (d) => wk.lunch.school[String(d)] || '';
   const doneOn = (d) => {
     const p = wk.lunch.picks[String(d)] || {};
     return fillable.length > 0 && fillable.every((c) => p[c.name]);
   };
   const count = cats.filter((c) => picks[c.name]).length;
-  const progress = !fillable.length ? '' : doneOn(day) ? 'All ' + fillable.length + ' picked. Lunch is ready.' : count + ' of ' + fillable.length + ' picked';
+  const school = schoolOn(day);
+  /* Eating at school usually means nothing to pack, so the options wait until asked for. */
+  const packing = !school || count > 0 || ui.menu.addLunch;
+  const progress = school ? (count ? count + ' to pack' : '')
+    : !fillable.length ? '' : doneOn(day) ? 'All ' + fillable.length + ' picked. Lunch is ready.' : count + ' of ' + fillable.length + ' picked';
 
   h = '<div class="lunch-head"><div><h2 id="h-lunch">School lunches</h2><p class="hint">Pick one from each group.</p></div>' +
     '<button type="button" class="link-btn" data-action="edit-lunch" data-fk="lunch-edit">Edit options</button></div>';
   h += '<fieldset class="seg daypick"><legend class="vh">Day</legend>' + DAYS.slice(0, 5).map((name, d) =>
     '<label><input type="radio" name="lunch-day" value="' + d + '" data-fk="lday-' + d + '"' + (d === day ? ' checked' : '') + '>' +
-    '<span class="seg-face"><span aria-hidden="true">' + name.slice(0, 3) + '</span><span class="vh">' + name + (doneOn(d) ? ', all picked' : '') + '</span>' +
-    (doneOn(d) ? ico('check', 14, 3) : '') + '</span></label>').join('') + '</fieldset>';
+    '<span class="seg-face"><span aria-hidden="true">' + name.slice(0, 3) + '</span><span class="vh">' + name + (schoolOn(d) ? ', school lunch' : doneOn(d) ? ', all picked' : '') + '</span>' +
+    (schoolOn(d) || doneOn(d) ? ico('check', 14, 3) : '') + '</span></label>').join('') + '</fieldset>';
+  /* A redraw for new data keeps a note that is still being typed. */
+  const old = $('#school-lunch');
+  const typed = old && Number(old.dataset.day) === day ? old.value : '';
+  h += school
+    ? '<div class="school-lunch"><div class="school-what"><span class="label">School lunch</span><p>' + esc(school) + '</p></div>' +
+      '<div class="school-do">' + (packing ? '' : '<button type="button" class="link-btn" data-action="add-lunch" data-fk="lunch-add">Add something</button>') +
+      '<button type="button" class="link-btn" data-action="clear-school" data-fk="school-clear">Pack lunch instead</button></div></div>'
+    : '<form class="school-lunch" data-form="school-lunch" novalidate><div class="field"><label for="school-lunch">Having the school lunch? Type what it is</label>' +
+      '<div class="school-row"><input class="input" id="school-lunch" name="note" type="text" data-day="' + day + '" data-fk="school-note" value="' + esc(typed) + '" autocomplete="off" enterkeyhint="done">' +
+      '<button type="submit" class="btn btn-sm">Save</button></div></div><p class="form-error" data-error role="alert" hidden></p></form>';
+  if (!packing) {
+    keepFocus(el, () => { el.innerHTML = h; });
+    return;
+  }
   h += '<div class="groups">' + cats.map((c, ci) => {
     const opts = c.options.length
       ? '<div class="opts">' + c.options.map((o, oi) =>
@@ -1950,6 +1975,18 @@ const actions = {
       if (Object.keys(chosen).length) wk.lunch.picks[day] = chosen; else delete wk.lunch.picks[day];
     }, { instant: renderLunch });
   },
+  'add-lunch': () => {
+    ui.menu.addLunch = true;
+    renderLunch();
+    focusKey('opt-0-0');
+  },
+  'clear-school': () => {
+    const day = String(ui.menu.lunchDay);
+    ui.menu.addLunch = false;
+    commitWeek((wk) => { delete wk.lunch.school[day]; }, {
+      instant: () => { renderLunch(); focusKey('school-note'); },
+    });
+  },
   'clear-lunch': () => {
     const day = String(ui.menu.lunchDay);
     commitWeek((wk) => { delete wk.lunch.picks[day]; }, {
@@ -1987,6 +2024,20 @@ const forms = {
     commitWeek((wk) => { wk.also = also; }, {
       form,
       after: () => { ui.menu.editAlso = false; renderAlso(); focusKey('also-edit'); },
+    });
+  },
+  'school-lunch': (form) => {
+    const day = String(ui.menu.lunchDay);
+    const note = form.elements.note.value.trim();
+    if (!note) {
+      showError($('[data-error]', form), 'Type what it is, like pizza.');
+      form.elements.note.focus();
+      return;
+    }
+    ui.menu.addLunch = false;
+    commitWeek((wk) => { wk.lunch.school[day] = note; }, {
+      form,
+      after: () => { renderLunch(); focusKey('school-clear'); toast(DAYS[day] + ': school lunch, ' + note); },
     });
   },
   lunch: (form) => {
@@ -2091,6 +2142,7 @@ app.addEventListener('change', (e) => {
   }
   if (t.name === 'lunch-day') {
     ui.menu.lunchDay = Number(t.value);
+    ui.menu.addLunch = false;
     renderLunch();
   } else if (t.name === 'quick' && t.form) {
     drafts.set(formKey(), readForm(t.form));

@@ -155,7 +155,7 @@ test.describe('editing the lunch options', () => {
 
     await expect(app.lunchGroup('Carb').getByRole('button')).toHaveText(['Bagel', 'Crackers', 'Tortilla wrap']);
     await expect(app.lunchGroup('Protein').getByRole('button')).toHaveCount(5);
-    await expect(app.lunch.getByRole('textbox')).toHaveCount(0);
+    await expect(app.lunch.locator('textarea')).toHaveCount(0);
     await expect(app.lunch.getByRole('button', { name: 'Edit options' })).toBeFocused();
 
     await app.lunchOption('Bagel').click();
@@ -260,5 +260,57 @@ test.describe('lunches at the weekend', () => {
     await expect(app.lunchDay('Monday')).toBeChecked();
     await expect(app.lunchBox.getByRole('heading')).toHaveText("Monday's lunch box");
     await expect(app.lunchProgress).toHaveText('2 of 4 picked');
+  });
+});
+
+test.describe('eating the school lunch', () => {
+  const note = (page) => page.getByLabel('Having the school lunch? Type what it is');
+
+  test('a note for the day stands in for packing one, and is kept', async ({ app, page }) => {
+    await app.open('#/menu');
+    await note(page).fill('Pizza');
+    await note(page).press('Enter');
+    await expect(app.toast).toHaveText('Wednesday: school lunch, Pizza');
+    await expect(app.lunch.locator('.school-what')).toContainText('Pizza');
+    await expect(app.lunch.locator('.opt')).toHaveCount(0);
+    await expect(app.lunchBox).toHaveCount(0);
+    await expect(app.lunch.getByRole('radio', { name: 'Wednesday, school lunch' })).toBeChecked();
+    await app.expectNoSidewaysScroll();
+    await app.expectNoSeriousA11yViolations();
+
+    await app.lunchDay('Thursday').check();
+    await expect(note(page)).toHaveValue('');
+    await expect(app.lunch.locator('.opt')).toHaveCount(20);
+
+    await app.navLink('Recipes').click();
+    await app.navLink('Menu').click();
+    await expect(app.lunch.locator('.school-what')).toContainText('Pizza');
+  });
+
+  test('something can be packed on top of it', async ({ app, page }) => {
+    await app.open('#/menu');
+    await note(page).fill('Pizza');
+    await app.lunch.getByRole('button', { name: 'Save', exact: true }).click();
+    await app.lunch.getByRole('button', { name: 'Add something' }).click();
+    await app.lunchOption('Blueberries').click();
+    await expect(app.lunchProgress).toHaveText('1 to pack');
+    await expect(app.lunch.locator('.school-what')).toContainText('Pizza');
+  });
+
+  test('it can be taken back, and what was picked before is still there', async ({ app, page }) => {
+    await app.open('#/menu');
+    await app.lunchOption('Popcorn').click();
+    await note(page).fill('Tacos');
+    await note(page).press('Enter');
+    await app.lunch.getByRole('button', { name: 'Pack lunch instead' }).click();
+    await expect(note(page)).toBeFocused();
+    await expect(app.lunchProgress).toHaveText('1 of 4 picked');
+  });
+
+  test('an empty note is asked for, not saved', async ({ app, page }) => {
+    await app.open('#/menu');
+    await app.lunch.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(app.lunch.getByRole('alert')).toHaveText('Type what it is, like pizza.');
+    await expect(app.lunch.locator('.opt')).toHaveCount(20);
   });
 });
